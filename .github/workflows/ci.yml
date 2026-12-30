@@ -29,7 +29,9 @@ jobs:
   betterleaks:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -60,7 +62,9 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -86,7 +90,9 @@ jobs:
   linux-current-qt:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -142,7 +148,9 @@ jobs:
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - name: Ensure Ninja
         run: command -v ninja || brew install ninja
       - uses: jurplel/install-qt-action@v4
@@ -190,7 +198,9 @@ jobs:
             triplet: arm64-windows
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.msvc }}
