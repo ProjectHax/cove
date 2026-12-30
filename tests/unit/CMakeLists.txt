@@ -88,6 +88,7 @@ add_executable(test_ui_helpers
     ${CMAKE_SOURCE_DIR}/src/core/models/Bookmark.cpp
     ${CMAKE_SOURCE_DIR}/src/core/models/Connection.cpp
     ${CMAKE_SOURCE_DIR}/src/core/config/Config.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/config/SessionStore.cpp
     ${CMAKE_SOURCE_DIR}/src/core/utils/SystemAppearance.cpp
     ${CMAKE_SOURCE_DIR}/src/core/utils/ThemeManager.cpp
     ${CMAKE_SOURCE_DIR}/src/managers/BookmarkManager.cpp
@@ -120,6 +121,7 @@ add_executable(test_audit_regressions
     ${CMAKE_SOURCE_DIR}/src/core/models/Bookmark.cpp
     ${CMAKE_SOURCE_DIR}/src/core/models/TransferItem.cpp
     ${CMAKE_SOURCE_DIR}/src/core/config/Config.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/config/SessionStore.cpp
     ${CMAKE_SOURCE_DIR}/src/managers/BookmarkManager.cpp
     ${CMAKE_SOURCE_DIR}/src/managers/CredentialManager.cpp
     ${CMAKE_SOURCE_DIR}/src/transfer/TransferQueue.cpp

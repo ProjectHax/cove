@@ -4,15 +4,16 @@
 #include "core/utils/S3Providers.hpp"
 #include "ui/chrome/WindowChrome.hpp"
 
-#include <QCheckBox>
-#include <QComboBox>
 #include <QDateTime>
-#include <QDialogButtonBox>
-#include <QGroupBox>
-#include <QLabel>
-#include <QLineEdit>
-#include <QPushButton>
-#include <QSpinBox>
+
+class QButtonGroup;
+class QCheckBox;
+class QComboBox;
+class QFrame;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QSpinBox;
 
 namespace cove {
 
@@ -27,45 +28,81 @@ public:
     void setBookmark(const Bookmark& bookmark);
 
 private Q_SLOTS:
-    void onProtocolChanged(int index);
+    void onProtocolSelected(int protocolId);
     void onAuthMethodChanged(int index);
     void onS3ProviderChanged(int index);
-    void updateS3Endpoint();
+    void onRegionEdited(const QString& region);
     void onBrowseKey();
+    void onBrowseLocalPath();
     void validate();
 
 private:
     void setupUi();
     void setupConnections();
+    void updateProtocolIcons();
+    void updateCardDividers(QFrame* card);
     void applyProtocolUi(Protocol protocol, bool resetDefaults);
     void showValidationError(const QString& message);
 
+    // Left protocol navigation rail
+    QButtonGroup* protocolGroup_ = nullptr;
+    QLabel* securitySummaryLabel_ = nullptr;
+
+    // Page header & validation
+    QLabel* pageTitleLabel_ = nullptr;
+    QLabel* pageSubtitleLabel_ = nullptr;
     QLabel* errorBanner_ = nullptr;
+
+    // Bookmark card
+    QFrame* bookmarkCard_ = nullptr;
     QLineEdit* nameEdit_ = nullptr;
     QComboBox* folderCombo_ = nullptr;
-    QComboBox* protocolCombo_ = nullptr;
+
+    // Server / Endpoint card
+    QLabel* serverSectionLabel_ = nullptr;
+    QFrame* serverCard_ = nullptr;
+    QWidget* s3ProviderRow_ = nullptr;
+    QComboBox* s3ProviderCombo_ = nullptr;
+    QLabel* hostTitleLabel_ = nullptr;
+    QLabel* hostHintLabel_ = nullptr;
     QLineEdit* hostEdit_ = nullptr;
     QSpinBox* portSpin_ = nullptr;
-    QLineEdit* usernameEdit_ = nullptr;
-    QLineEdit* passwordEdit_ = nullptr;
-    QLabel* passwordLabel_ = nullptr;
-    QComboBox* authMethodCombo_ = nullptr;
-    QLineEdit* keyPathEdit_ = nullptr;
-    QPushButton* browseKeyButton_ = nullptr;
-    QWidget* keyFileRow_ = nullptr;
+    QWidget* s3BucketRegionRow_ = nullptr;
+    QLineEdit* bucketEdit_ = nullptr;
+    QComboBox* regionCombo_ = nullptr;
     QLineEdit* remotePathEdit_ = nullptr;
     QLineEdit* localPathEdit_ = nullptr;
-    QCheckBox* savePasswordCheck_ = nullptr;
-    QCheckBox* saveS3SecretCheck_ = nullptr;
-    QComboBox* s3ProviderCombo_ = nullptr;
-    QLineEdit* bucketEdit_ = nullptr;
-    QLineEdit* regionEdit_ = nullptr;
+    QPushButton* browseLocalButton_ = nullptr;
+
+    // Authentication card (non-S3)
+    QLabel* authSectionLabel_ = nullptr;
+    QFrame* authCard_ = nullptr;
+    QWidget* authMethodRow_ = nullptr;
+    QComboBox* authMethodCombo_ = nullptr;
+    QLineEdit* usernameEdit_ = nullptr;
+    QWidget* passwordRow_ = nullptr;
+    QLineEdit* passwordEdit_ = nullptr;
+    QWidget* keyFileRow_ = nullptr;
+    QLineEdit* keyPathEdit_ = nullptr;
+    QPushButton* browseKeyButton_ = nullptr;
+    QWidget* agentInfoRow_ = nullptr;
+
+    // S3 credentials card
+    QLabel* s3SectionLabel_ = nullptr;
+    QFrame* s3Card_ = nullptr;
     QLineEdit* accessKeyEdit_ = nullptr;
     QLineEdit* secretKeyEdit_ = nullptr;
-    QGroupBox* authGroup_ = nullptr;
-    QGroupBox* s3Group_ = nullptr;
-    QLabel* hostLabel_ = nullptr;
-    QDialogButtonBox* buttonBox_ = nullptr;
+
+    // Footer controls
+    QCheckBox* saveCredentialCheck_ = nullptr;
+    QPushButton* cancelButton_ = nullptr;
+    QPushButton* saveButton_ = nullptr;
+
+    bool savePasswordPref_ = false;
+    bool saveS3SecretPref_ = true;
+
+    Protocol currentProtocol_ = Protocol::SFTP;
+    bool updatingFromBookmark_ = false;
 
     BookmarkId bookmarkId_;
     QDateTime createdAt_;

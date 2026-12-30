@@ -1,5 +1,6 @@
 #include "ui/widgets/RemoteSessionTabs.hpp"
 
+#include "core/config/SessionStore.hpp"
 #include "core/utils/ThemeManager.hpp"
 #include "managers/ConnectionManager.hpp"
 #include "ui/theme/IconProvider.hpp"
@@ -88,7 +89,12 @@ void RemoteSessionTabs::openSession(const ConnectionId& id) {
     pane->setConnectionInfo(*connOpt);
     pane->setHandler(handler);
 
-    connect(pane, &FileBrowserPane::pathChanged, this, [this, pane](const QString& path) {
+    const BookmarkId bookmarkId = connOpt->bookmarkId();
+    const QString endpointKey = SessionStore::endpointKey(*connOpt);
+    SessionStore::instance().rememberRemotePath(bookmarkId, endpointKey, pane->currentPath());
+
+    connect(pane, &FileBrowserPane::pathChanged, this, [this, pane, bookmarkId, endpointKey](const QString& path) {
+        SessionStore::instance().rememberRemotePath(bookmarkId, endpointKey, path);
         if (currentWidget() == pane)
             Q_EMIT pathChanged(path);
     });
@@ -98,14 +104,18 @@ void RemoteSessionTabs::openSession(const ConnectionId& id) {
             this, &RemoteSessionTabs::downloadSelectedRequested);
     connect(pane, &FileBrowserPane::statusMessage,
             this, &RemoteSessionTabs::statusMessage);
-    connect(pane, &FileBrowserPane::disconnectRequested, this, [id]() {
+    connect(pane, &FileBrowserPane::disconnectRequested, this, [id, pane, bookmarkId, endpointKey]() {
+        SessionStore::instance().rememberRemotePath(bookmarkId, endpointKey, pane->currentPath());
+        SessionStore::instance().save();
         ConnectionManager::instance().disconnect(id);
     });
 
     sessions_.insert(id, pane);
 
     const QString proto = protocolToString(connOpt->protocol()).toUpper();
-    const QString titleTarget = connOpt->host().isEmpty() ? connOpt->displayName() : connOpt->host();
+    const QString titleTarget = !connOpt->label().isEmpty()
+        ? connOpt->label()
+        : (connOpt->host().isEmpty() ? connOpt->displayName() : connOpt->host());
     const QString label = QStringLiteral("%1 · %2").arg(proto, titleTarget);
     const QIcon dot = icons::statusDot(ThemeManager::instance().successColor(), 8);
 
@@ -120,7 +130,11 @@ void RemoteSessionTabs::openSession(const ConnectionId& id) {
         insertIdx = addTab(pane, dot, label);
     }
 
-    setTabToolTip(insertIdx, QStringLiteral("%1 — %2").arg(proto, connOpt->displayName()));
+    const QString endpoint = connOpt->endpointDisplayName();
+    const QString tooltip = (!connOpt->label().isEmpty() && !endpoint.isEmpty() && endpoint != connOpt->label())
+        ? QStringLiteral("%1 · %2 — %3").arg(proto, connOpt->label(), endpoint)
+        : QStringLiteral("%1 — %2").arg(proto, connOpt->displayName());
+    setTabToolTip(insertIdx, tooltip);
     setCurrentIndex(insertIdx);
     Q_EMIT activeSessionChanged(id);
 }
@@ -150,6 +164,32 @@ void RemoteSessionTabs::closeCurrentTab() {
         onTabCloseRequested(currentIndex());
 }
 
+void RemoteSessionTabs::setActiveSession(const ConnectionId& id) {
+    if (FileBrowserPane* pane = sessions_.value(id, nullptr)) {
+        setCurrentWidget(pane);
+    }
+}
+
+QList<RemoteSessionTabs::OpenTabInfo> RemoteSessionTabs::openTabs() const {
+    QList<OpenTabInfo> result;
+    const QWidget* activeWidget = currentWidget();
+    for (int i = 0; i < count(); ++i) {
+        QWidget* w = widget(i);
+        auto* pane = qobject_cast<FileBrowserPane*>(w);
+        if (!pane)
+            continue;
+        const ConnectionId id = sessionIdForWidget(pane);
+        if (id.isNull())
+            continue;
+        OpenTabInfo info;
+        info.connectionId = id;
+        info.currentPath = pane->currentPath();
+        info.active = (w == activeWidget);
+        result.append(info);
+    }
+    return result;
+}
+
 void RemoteSessionTabs::onTabCloseRequested(int index) {
     QWidget* w = widget(index);
     if (!w)
@@ -157,6 +197,16 @@ void RemoteSessionTabs::onTabCloseRequested(int index) {
 
     const ConnectionId id = sessionIdForWidget(w);
     if (!id.isNull()) {
+        if (auto* pane = qobject_cast<FileBrowserPane*>(w)) {
+            if (auto conn = ConnectionManager::instance().getConnection(id)) {
+                const QString path = pane->currentPath().isEmpty()
+                    ? conn->currentPath()
+                    : pane->currentPath();
+                SessionStore::instance().rememberRemotePath(
+                    conn->bookmarkId(), SessionStore::endpointKey(*conn), path);
+                SessionStore::instance().save();
+            }
+        }
         // Disconnect notifies ConnectionManager::connectionClosed -> closeSession()
         ConnectionManager::instance().disconnect(id);
         return;

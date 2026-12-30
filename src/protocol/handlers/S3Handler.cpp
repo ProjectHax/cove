@@ -1,5 +1,6 @@
 #include "S3Handler.hpp"
 #include "CurlInit.hpp"
+#include "core/utils/MimeType.hpp"
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
@@ -1100,10 +1101,12 @@ Result<void> S3Handler::upload(const QString& localPath,
 
     const QString objPath = QLatin1Char('/') + resolved.objectPath;
     const QString url = buildBucketUrl(resolved.bucket, objPath);
+    const QString contentType = mimeTypeForUpload(resolved.objectPath, localPath);
 
     QMap<QString, QString> headers;
     headers[QStringLiteral("Host")] = bucketHost(resolved.bucket);
     headers[QStringLiteral("Content-Length")] = QString::number(file.size());
+    headers[QStringLiteral("Content-Type")] = contentType;
 
     const QString auth = signRequest(QStringLiteral("PUT"),
                                      canonicalPath(resolved.bucket, objPath),
@@ -1137,6 +1140,8 @@ Result<void> S3Handler::upload(const QString& localPath,
         (QStringLiteral("x-amz-content-sha256: ") + headers[QStringLiteral("x-amz-content-sha256")]).toUtf8().constData());
     guard.headers = curl_slist_append(guard.headers,
         (QStringLiteral("Content-Length: ") + headers[QStringLiteral("Content-Length")]).toUtf8().constData());
+    guard.headers = curl_slist_append(guard.headers,
+        (QStringLiteral("Content-Type: ") + contentType).toUtf8().constData());
     curl_easy_setopt(curl_, CURLOPT_HTTPHEADER, guard.headers);
 
     curl_easy_setopt(curl_, CURLOPT_XFERINFOFUNCTION, progressCallback);

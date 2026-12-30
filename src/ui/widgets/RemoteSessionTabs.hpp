@@ -20,15 +20,23 @@ class RemoteSessionTabs : public QTabWidget {
 public:
     explicit RemoteSessionTabs(QWidget* parent = nullptr);
 
+    struct OpenTabInfo {
+        ConnectionId connectionId;
+        QString currentPath;
+        bool active = false;
+    };
+
     void openNewConnectTab();
     void openSession(const ConnectionId& id);
     void closeSession(const ConnectionId& id);
     void closeCurrentTab();
+    void setActiveSession(const ConnectionId& id);
 
     [[nodiscard]] FileBrowserPane* activeRemotePane() const;
     [[nodiscard]] ConnectionId activeConnectionId() const;
     [[nodiscard]] bool hasActiveSession() const;
     [[nodiscard]] int sessionCount() const { return sessions_.size(); }
+    [[nodiscard]] QList<OpenTabInfo> openTabs() const;
 
     void setShowHidden(bool show);
     void refreshActive();

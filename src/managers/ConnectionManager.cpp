@@ -22,7 +22,8 @@ ConnectionManager::~ConnectionManager() {
     disconnectAll();
 }
 
-Result<ConnectionId> ConnectionManager::connect(const ConnectionParams& params) {
+Result<ConnectionId> ConnectionManager::connect(const ConnectionParams& params,
+                                                const QString& preferredRemotePath) {
     auto handler = ProtocolFactory::create(params.protocol);
     if (!handler) {
         return Error(QStringLiteral("Protocol not supported or failed to create handler"));
@@ -36,6 +37,17 @@ Result<ConnectionId> ConnectionManager::connect(const ConnectionParams& params) 
     auto connectResult = handler->connect(effectiveParams);
     if (!connectResult) {
         return connectResult.error();
+    }
+
+    const QString trimmedPreferred = preferredRemotePath.trimmed();
+    if (!trimmedPreferred.isEmpty() && trimmedPreferred != handler->currentPath()) {
+        // Best-effort jump to remembered remote path; fall back silently to the
+        // bookmark/server default if that folder no longer exists on the server.
+        auto cdRes = handler->changeDirectory(trimmedPreferred);
+        if (!cdRes) {
+            qDebug() << "Remembered remote path unavailable, staying at"
+                     << handler->currentPath() << ":" << cdRes.error().message;
+        }
     }
 
     ConnectionId id = handler->connectionId();
@@ -81,9 +93,13 @@ Result<ConnectionId> ConnectionManager::connect(const ConnectionParams& params) 
 }
 
 Result<ConnectionId> ConnectionManager::connectBookmark(const Bookmark& bookmark,
-                                                         const QString& password) {
+                                                         const QString& password,
+                                                         const QString& preferredRemotePath,
+                                                         int timeoutOverride) {
     ConnectionParams params;
     params.protocol = bookmark.protocol();
+    params.bookmarkId = bookmark.id();
+    params.label = bookmark.name().trimmed();
     params.host = bookmark.host();
     params.port = bookmark.port();
     params.username = bookmark.username();
@@ -95,7 +111,7 @@ Result<ConnectionId> ConnectionManager::connectBookmark(const Bookmark& bookmark
     params.s3AccessKey = bookmark.s3AccessKey();
     params.s3SecretKey = bookmark.s3SecretKey();
     const auto& cfg = Config::instance();
-    params.timeout = cfg.connectionTimeout();
+    params.timeout = timeoutOverride > 0 ? timeoutOverride : cfg.connectionTimeout();
     params.passiveMode = cfg.ftpPassiveMode();
     params.verifyHostKey = cfg.verifyHostKeys();
 
@@ -127,7 +143,7 @@ Result<ConnectionId> ConnectionManager::connectBookmark(const Bookmark& bookmark
         }
     }
 
-    return connect(params);
+    return connect(params, preferredRemotePath);
 }
 
 Result<void> ConnectionManager::disconnect(const ConnectionId& id) {

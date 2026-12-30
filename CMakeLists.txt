@@ -25,6 +25,7 @@ set(CMAKE_AUTOUIC ON)
 # Source files
 set(CORE_SOURCES
     src/core/config/Config.cpp
+    src/core/config/SessionStore.cpp
     src/core/models/FileItem.cpp
     src/core/models/Bookmark.cpp
     src/core/models/TransferItem.cpp

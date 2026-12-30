@@ -1,5 +1,6 @@
 #include "ui/widgets/BookmarkSidebar.hpp"
 
+#include "core/config/SessionStore.hpp"
 #include "core/utils/ThemeManager.hpp"
 #include "managers/BookmarkManager.hpp"
 #include "ui/chrome/Dialogs.hpp"
@@ -316,7 +317,12 @@ void BookmarkSidebar::onEdit(const QModelIndex& targetSrc) {
             BookmarkDialog dialog(this);
             dialog.setBookmark(*bookmark);
             if (dialog.exec() == QDialog::Accepted) {
-                BookmarkManager::instance().updateBookmark(dialog.bookmark());
+                const Bookmark updated = dialog.bookmark();
+                BookmarkManager::instance().updateBookmark(updated);
+                if (updated.remotePath() != bookmark->remotePath()) {
+                    SessionStore::instance().clearBookmarkRemotePath(updated);
+                    SessionStore::instance().save();
+                }
             }
         }
     }

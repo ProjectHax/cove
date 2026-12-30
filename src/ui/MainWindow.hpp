@@ -35,6 +35,7 @@ public:
 
     void connectUrl(const QString& url);
     void connectBookmarkByName(const QString& name);
+    void restoreLastSession();
     void setTransferDrawerExpanded(bool expanded);
     [[nodiscard]] QMenu* appMenu() const { return appMenu_; }
     [[nodiscard]] RemoteSessionTabs* remoteTabs() const { return remoteTabs_; }
@@ -74,7 +75,8 @@ private:
     void updateConnectionUi();
     void syncThemeMenuChecks();
     QToolButton* createAppMenuButton(QWidget* parent);
-    bool connectInternal(const ConnectionParams& params);
+    bool connectInternal(const ConnectionParams& params, const QString& preferredRemotePath = {});
+    void saveSessionState();
 
     std::optional<TitleBarMode> titleBarOverride_;
     WindowChrome* chrome_ = nullptr;

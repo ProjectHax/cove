@@ -167,10 +167,10 @@ void Application::onUnixSignal() {
 
     int sig = 0;
     const ssize_t n = ::read(sigFd_[1], &sig, sizeof(sig));
-    shutdown();
     if (mainWindow_) {
         mainWindow_->close();
     }
+    shutdown();
     exit(n == static_cast<ssize_t>(sizeof(sig)) && sig > 0 ? (128 + sig) : 0);
 #endif
 }

@@ -33,6 +33,7 @@ public:
     [[nodiscard]] ThemeMode selectedThemeMode() const;
     [[nodiscard]] TitleBarMode selectedTitleBarMode() const;
     [[nodiscard]] bool saveWindowState() const;
+    [[nodiscard]] bool restoreLastSession() const;
     [[nodiscard]] bool autoOpenTransferDrawer() const;
 
     // Browsing & Files
@@ -74,6 +75,7 @@ private:
     QComboBox* themeCombo_ = nullptr;
     QComboBox* titleBarCombo_ = nullptr;
     QCheckBox* saveWindowStateCheck_ = nullptr;
+    QCheckBox* restoreLastSessionCheck_ = nullptr;
     QCheckBox* autoOpenDrawerCheck_ = nullptr;
 
     // Browsing

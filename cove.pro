@@ -35,6 +35,7 @@ SOURCES += \
     src/app/Application.cpp \
     # Core
     src/core/config/Config.cpp \
+    src/core/config/SessionStore.cpp \
     src/core/models/FileItem.cpp \
     src/core/models/Bookmark.cpp \
     src/core/models/TransferItem.cpp \
@@ -105,6 +106,7 @@ HEADERS += \
     src/core/Types.hpp \
     src/core/Result.hpp \
     src/core/config/Config.hpp \
+    src/core/config/SessionStore.hpp \
     src/core/models/FileItem.hpp \
     src/core/models/Bookmark.hpp \
     src/core/models/TransferItem.hpp \
@@ -112,6 +114,8 @@ HEADERS += \
     src/core/utils/SystemAppearance.hpp \
     src/core/utils/ThemeManager.hpp \
     src/core/utils/SafePath.hpp \
+    src/core/utils/MimeType.hpp \
+    src/core/utils/S3Providers.hpp \
     src/core/S3Acl.hpp \
     # Protocol
     src/protocol/IProtocolHandler.hpp \

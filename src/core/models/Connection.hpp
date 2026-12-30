@@ -18,6 +18,8 @@ struct ConnectionStats {
 
 struct ConnectionParams {
     Protocol protocol = Protocol::SFTP;
+    BookmarkId bookmarkId;
+    QString label;
     QString host;
     int port = 22;
     QString username;
@@ -48,6 +50,12 @@ public:
 
     [[nodiscard]] ConnectionState state() const { return state_; }
     void setState(ConnectionState state) { state_ = state; }
+
+    [[nodiscard]] const BookmarkId& bookmarkId() const { return bookmarkId_; }
+    void setBookmarkId(const BookmarkId& id) { bookmarkId_ = id; }
+
+    [[nodiscard]] const QString& label() const { return label_; }
+    void setLabel(const QString& label) { label_ = label.trimmed(); }
 
     [[nodiscard]] const QString& host() const { return host_; }
     void setHost(const QString& host) { host_ = host; }
@@ -81,6 +89,7 @@ public:
     [[nodiscard]] bool hasError() const { return state_ == ConnectionState::Error; }
 
     [[nodiscard]] QString displayName() const;
+    [[nodiscard]] QString endpointDisplayName() const;
     [[nodiscard]] QString stateString() const;
 
     bool operator==(const Connection& other) const;
@@ -89,6 +98,8 @@ private:
     ConnectionId id_;
     Protocol protocol_ = Protocol::SFTP;
     ConnectionState state_ = ConnectionState::Disconnected;
+    BookmarkId bookmarkId_;
+    QString label_;
     QString host_;
     QString s3Bucket_;
     int port_ = 22;

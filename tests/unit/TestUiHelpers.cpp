@@ -1,12 +1,15 @@
 #include <QtTest>
 
 #include "core/Types.hpp"
+#include "core/config/SessionStore.hpp"
 #include "core/models/Connection.hpp"
+#include "core/utils/MimeType.hpp"
 #include "ui/models/FileSortFilterProxyModel.hpp"
 #include "ui/widgets/QuickConnectHub.hpp"
 
 #include <QDateTime>
 #include <QStandardItemModel>
+#include <QTemporaryDir>
 
 using namespace cove;
 
@@ -126,6 +129,88 @@ private Q_SLOTS:
 
         // Empty fails cleanly
         QVERIFY(!QuickConnectHub::parseUrl(QStringLiteral("   "), p, needsDialog));
+    }
+
+    void testConnectionDisplayName() {
+        ConnectionParams params;
+        params.protocol = Protocol::S3;
+        params.host = QStringLiteral("account123.r2.cloudflarestorage.com");
+        params.port = 443;
+
+        // Without bookmark label: falls back to endpoint
+        Connection unlabeled(params);
+        QVERIFY(unlabeled.label().isEmpty());
+        QCOMPARE(unlabeled.displayName(), QStringLiteral("account123.r2.cloudflarestorage.com"));
+        QCOMPARE(unlabeled.endpointDisplayName(), QStringLiteral("account123.r2.cloudflarestorage.com"));
+
+        // With bookmark label: displayName uses the bookmark name, endpointDisplayName keeps the host
+        params.label = QStringLiteral("  Media Assets R2  ");
+        Connection labeled(params);
+        QCOMPARE(labeled.label(), QStringLiteral("Media Assets R2"));
+        QCOMPARE(labeled.displayName(), QStringLiteral("Media Assets R2"));
+        QCOMPARE(labeled.endpointDisplayName(), QStringLiteral("account123.r2.cloudflarestorage.com"));
+    }
+
+    void testMimeTypeDetection() {
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("index.html")), QStringLiteral("text/html; charset=utf-8"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("INDEX.HTM")), QStringLiteral("text/html; charset=utf-8"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("styles/main.css")), QStringLiteral("text/css; charset=utf-8"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("bundle.js")), QStringLiteral("text/javascript; charset=utf-8"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("module.mjs")), QStringLiteral("text/javascript; charset=utf-8"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("data.json")), QStringLiteral("application/json; charset=utf-8"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("logo.svg")), QStringLiteral("image/svg+xml"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("photo.webp")), QStringLiteral("image/webp"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("font.woff2")), QStringLiteral("font/woff2"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("app.wasm")), QStringLiteral("application/wasm"));
+        QCOMPARE(mimeTypeForFileName(QStringLiteral("noext")), QStringLiteral("application/octet-stream"));
+        QCOMPARE(mimeTypeForUpload(QStringLiteral("/site/index"), QStringLiteral("/tmp/page.html")),
+                 QStringLiteral("text/html; charset=utf-8"));
+        QCOMPARE(mimeTypeForUpload(QStringLiteral("/site/index.html"), QStringLiteral("/tmp/tmpfile")),
+                 QStringLiteral("text/html; charset=utf-8"));
+    }
+
+    void testSessionStorePersistence() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString filePath = dir.filePath(QStringLiteral("session.json"));
+
+        const BookmarkId bm1 = BookmarkId::createUuid();
+        const BookmarkId bm2 = BookmarkId::createUuid();
+        const QString ep1 = SessionStore::endpointKey(
+            Protocol::S3, QStringLiteral("acct.r2.cloudflarestorage.com"), 443, QString(), QStringLiteral("site"));
+        const QString ep2 = SessionStore::endpointKey(
+            Protocol::SFTP, QStringLiteral("web.example.com"), 22, QStringLiteral("deploy"), QString());
+
+        SessionStore writer;
+        writer.setLocalPath(QStringLiteral("/tmp/local-site"));
+        writer.rememberRemotePath(bm1, ep1, QStringLiteral("/dist/assets"));
+        writer.rememberRemotePath(bm2, ep2, QStringLiteral("/var/www/html"));
+        writer.setOpenTabs({
+            { bm1, QStringLiteral("/dist/assets") },
+            { bm1, QStringLiteral("/dist/blog") },
+            { bm2, QStringLiteral("/var/www/html") },
+        }, 1);
+        QVERIFY(writer.saveToFile(filePath));
+
+        SessionStore reader;
+        QVERIFY(reader.loadFromFile(filePath));
+        QCOMPARE(reader.localPath(), QStringLiteral("/tmp/local-site"));
+        QCOMPARE(reader.lastRemotePath(bm1, ep1), QStringLiteral("/dist/assets"));
+        QCOMPARE(reader.lastRemotePath(BookmarkId{}, ep2), QStringLiteral("/var/www/html"));
+        QCOMPARE(reader.openTabs().size(), 3);
+        QCOMPARE(reader.openTabs()[0].bookmarkId, bm1);
+        QCOMPARE(reader.openTabs()[0].remotePath, QStringLiteral("/dist/assets"));
+        QCOMPARE(reader.openTabs()[1].remotePath, QStringLiteral("/dist/blog"));
+        QCOMPARE(reader.openTabs()[2].bookmarkId, bm2);
+        QCOMPARE(reader.activeTabIndex(), 1);
+
+        // Clearing bookmark path clears both bookmark key and endpoint key
+        Bookmark bmObj(QStringLiteral("Site"), Protocol::S3, QStringLiteral("acct.r2.cloudflarestorage.com"));
+        bmObj.setId(bm1);
+        bmObj.setPort(443);
+        bmObj.setS3Bucket(QStringLiteral("site"));
+        reader.clearBookmarkRemotePath(bmObj);
+        QCOMPARE(reader.lastRemotePath(bm1, ep1), QString());
     }
 };
 

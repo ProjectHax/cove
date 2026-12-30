@@ -20,8 +20,12 @@ public:
     ConnectionManager(const ConnectionManager&) = delete;
     ConnectionManager& operator=(const ConnectionManager&) = delete;
 
-    Result<ConnectionId> connect(const ConnectionParams& params);
-    Result<ConnectionId> connectBookmark(const Bookmark& bookmark, const QString& password = {});
+    Result<ConnectionId> connect(const ConnectionParams& params,
+                                 const QString& preferredRemotePath = {});
+    Result<ConnectionId> connectBookmark(const Bookmark& bookmark,
+                                         const QString& password = {},
+                                         const QString& preferredRemotePath = {},
+                                         int timeoutOverride = 0);
     Result<void> disconnect(const ConnectionId& id);
     void disconnectAll();
 

@@ -3,6 +3,7 @@
 #include "managers/ConnectionManager.hpp"
 #include "managers/TransferManager.hpp"
 #include "ui/MainWindow.hpp"
+#include "ui/widgets/BookmarkDialog.hpp"
 #include "ui/widgets/ConnectionDialog.hpp"
 #include "ui/widgets/RemoteSessionTabs.hpp"
 #include "ui/widgets/SettingsDialog.hpp"
@@ -159,6 +160,10 @@ int main(int argc, char* argv[]) {
         });
     }
 
+    if (mw && !parser.isSet(connectOption) && !parser.isSet(bookmarkOption) && !parser.isSet(grabOption)) {
+        mw->restoreLastSession();
+    }
+
     if (parser.isSet(grabOption) && mw) {
         const QString outFile = parser.value(grabOption);
         const QString grabTarget = qEnvironmentVariable("COVE_GRAB_TARGET");
@@ -205,6 +210,27 @@ int main(int argc, char* argv[]) {
                 QTimer::singleShot(120, menu, [menu, outFile]() {
                     menu->grab().save(outFile);
                     menu->close();
+                    QApplication::quit();
+                });
+                return;
+            }
+            if (grabTarget.startsWith(QStringLiteral("bookmark"))) {
+                auto* dlg = new cove::BookmarkDialog(mw);
+                if (grabTarget == QLatin1String("bookmark:s3")) {
+                    cove::Bookmark bm;
+                    bm.setName(QStringLiteral("Production Backups"));
+                    bm.setProtocol(cove::Protocol::S3);
+                    bm.setHost(QStringLiteral("s3.us-east-1.amazonaws.com"));
+                    bm.setPort(443);
+                    bm.setS3Region(QStringLiteral("us-east-1"));
+                    dlg->setBookmark(bm);
+                    dlg->setWindowTitle(QStringLiteral("New Bookmark"));
+                }
+                dlg->show();
+                QTimer::singleShot(150, dlg, [dlg, outFile]() {
+                    dlg->grab().save(outFile);
+                    dlg->close();
+                    dlg->deleteLater();
                     QApplication::quit();
                 });
                 return;

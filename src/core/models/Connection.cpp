@@ -10,6 +10,8 @@ Connection::Connection()
 Connection::Connection(const ConnectionParams& params)
     : id_(QUuid::createUuid())
     , protocol_(params.protocol)
+    , bookmarkId_(params.bookmarkId)
+    , label_(params.label.trimmed())
     , host_(params.host)
     , s3Bucket_(params.s3Bucket)
     , port_(params.port)
@@ -19,6 +21,13 @@ Connection::Connection(const ConnectionParams& params)
 }
 
 QString Connection::displayName() const {
+    if (!label_.isEmpty()) {
+        return label_;
+    }
+    return endpointDisplayName();
+}
+
+QString Connection::endpointDisplayName() const {
     if (host_.isEmpty()) {
         if (!s3Bucket_.isEmpty()) {
             return s3Bucket_;

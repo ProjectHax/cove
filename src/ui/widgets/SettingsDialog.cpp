@@ -299,6 +299,12 @@ QWidget* SettingsDialog::buildAppearancePage() {
         tr("Restore window dimensions, splitter sizes, and visible panels on startup."),
         card2);
 
+    restoreLastSessionCheck_ = addToggleRow(
+        card2Layout,
+        tr("Remember last paths and open sessions"),
+        tr("Restore local and remote panel paths and reopen bookmark tabs on startup."),
+        card2);
+
     autoOpenDrawerCheck_ = addToggleRow(
         card2Layout,
         tr("Open transfer drawer automatically"),
@@ -609,6 +615,7 @@ void SettingsDialog::loadFromConfig() {
     themeCombo_->setCurrentIndex(std::max(0, themeCombo_->findData(qBound(0, savedTheme, 2))));
     titleBarCombo_->setCurrentIndex(std::max(0, titleBarCombo_->findData(static_cast<int>(cfg.titleBarMode()))));
     saveWindowStateCheck_->setChecked(cfg.saveWindowState());
+    restoreLastSessionCheck_->setChecked(cfg.restoreLastSession());
     autoOpenDrawerCheck_->setChecked(cfg.autoOpenTransferDrawer());
 
     defaultLocalDirEdit_->setText(cfg.defaultLocalDirectory());
@@ -639,6 +646,7 @@ void SettingsDialog::loadDefaults() {
     themeCombo_->setCurrentIndex(std::max(0, themeCombo_->findData(static_cast<int>(ThemeMode::System))));
     titleBarCombo_->setCurrentIndex(std::max(0, titleBarCombo_->findData(ConfigDefaults::TitleBarModeDefault)));
     saveWindowStateCheck_->setChecked(ConfigDefaults::SaveWindowState);
+    restoreLastSessionCheck_->setChecked(ConfigDefaults::RestoreLastSession);
     autoOpenDrawerCheck_->setChecked(ConfigDefaults::AutoOpenTransferDrawer);
 
     defaultLocalDirEdit_->setText(QDir::homePath());
@@ -673,6 +681,7 @@ TitleBarMode SettingsDialog::selectedTitleBarMode() const {
 }
 
 bool SettingsDialog::saveWindowState() const { return saveWindowStateCheck_->isChecked(); }
+bool SettingsDialog::restoreLastSession() const { return restoreLastSessionCheck_->isChecked(); }
 bool SettingsDialog::autoOpenTransferDrawer() const { return autoOpenDrawerCheck_->isChecked(); }
 QString SettingsDialog::defaultLocalDirectory() const { return defaultLocalDirEdit_->text().trimmed(); }
 bool SettingsDialog::showHiddenFiles() const { return showHiddenCheck_->isChecked(); }

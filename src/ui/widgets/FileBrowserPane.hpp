@@ -89,6 +89,7 @@ private:
     void setupUi();
     void setupConnections();
     void navigateTo(const QString& path, bool recordHistory = true);
+    void scrollToTop();
     void updateHistoryButtons();
     void updateFooter();
     void updateBadgeStyle();
@@ -127,6 +128,7 @@ private:
     bool hasConnectionInfo_ = false;
     bool remoteConnected_ = false;
     bool showHidden_ = false;
+    bool pendingScrollToTop_ = false;
     QStringList backHistory_;
     QStringList forwardHistory_;
 };

@@ -1,4 +1,5 @@
 #include "WebDavHandler.hpp"
+#include "core/utils/MimeType.hpp"
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -785,6 +786,9 @@ Result<void> WebDavHandler::upload(const QString& localPath,
     if (!req) {
         return Error(QStringLiteral("Failed to create WebDAV PUT request"));
     }
+
+    const QString contentType = mimeTypeForUpload(dstPath, localPath);
+    ne_add_request_header(req, "Content-Type", contentType.toUtf8().constData());
 
     UploadProviderContext ctx;
     ctx.file = &file;

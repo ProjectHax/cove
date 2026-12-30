@@ -17,47 +17,470 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QEasingCurve>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPen>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 #include <QUrl>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 namespace cove {
 
 namespace {
 
-class EmptyStateTreeView : public QTreeView {
+class FileBrowserTreeView : public QTreeView {
 public:
-    using QTreeView::QTreeView;
+    explicit FileBrowserTreeView(FileBrowserPane::Mode paneMode, QWidget* parent = nullptr)
+        : QTreeView(parent)
+        , paneMode_(paneMode)
+    {
+        dropAlphaAnim_ = new QVariantAnimation(this);
+        dropAlphaAnim_->setDuration(140);
+        dropAlphaAnim_->setEasingCurve(QEasingCurve::OutCubic);
+        connect(dropAlphaAnim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
+            dropAlpha_ = v.toReal();
+            viewport()->update();
+        });
+
+        dashTimer_ = new QTimer(this);
+        dashTimer_->setInterval(33);
+        connect(dashTimer_, &QTimer::timeout, this, [this]() {
+            dashOffset_ -= 0.75;
+            if (dashOffset_ <= -12.0)
+                dashOffset_ += 12.0;
+            viewport()->update();
+        });
+    }
+
     std::function<QString()> emptyTextProvider;
+    std::function<bool()> canReceiveDropProvider;
+    std::function<QString()> currentDirLabelProvider;
+    std::function<FileItem(const QModelIndex&)> itemForIndexProvider;
 
 protected:
+    void startDrag(Qt::DropActions /*supportedActions*/) override {
+        if (!model() || !selectionModel())
+            return;
+
+        QModelIndexList selected = selectionModel()->selectedRows(0);
+        if (selected.isEmpty())
+            return;
+
+        QMimeData* mime = model()->mimeData(selected);
+        if (!mime)
+            return;
+
+        const QPixmap dragPix = buildDragPixmap(selected);
+
+        auto* drag = new QDrag(this);
+        drag->setMimeData(mime);
+        if (!dragPix.isNull()) {
+            const qreal dpr = std::max<qreal>(1.0, dragPix.devicePixelRatioF());
+            drag->setPixmap(dragPix);
+            drag->setHotSpot(QPoint(18, static_cast<int>(std::lround(dragPix.height() / (2.0 * dpr)))));
+        }
+        drag->exec(Qt::CopyAction, Qt::CopyAction);
+    }
+
+    void dragEnterEvent(QDragEnterEvent* event) override {
+        if (!canAcceptDrop(event->mimeData(), event->source())) {
+            event->ignore();
+            return;
+        }
+        dragActive_ = true;
+        summarizeMime(event->mimeData());
+        updateHoverFolder(event->position().toPoint());
+        startDropAnimation(true);
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    }
+
+    void dragMoveEvent(QDragMoveEvent* event) override {
+        if (!canAcceptDrop(event->mimeData(), event->source())) {
+            event->ignore();
+            return;
+        }
+        if (!dragActive_) {
+            dragActive_ = true;
+            summarizeMime(event->mimeData());
+            startDropAnimation(true);
+        }
+        updateHoverFolder(event->position().toPoint());
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+        viewport()->update();
+    }
+
+    void dragLeaveEvent(QDragLeaveEvent* event) override {
+        Q_UNUSED(event)
+        dragActive_ = false;
+        hoverFolderIndex_ = QModelIndex();
+        hoverFolderName_.clear();
+        startDropAnimation(false);
+    }
+
+    void dropEvent(QDropEvent* event) override {
+        if (!canAcceptDrop(event->mimeData(), event->source()) || !model()) {
+            dragActive_ = false;
+            hoverFolderIndex_ = QModelIndex();
+            hoverFolderName_.clear();
+            startDropAnimation(false);
+            event->ignore();
+            return;
+        }
+
+        updateHoverFolder(event->position().toPoint());
+        const QModelIndex targetParent = hoverFolderIndex_;
+
+        dragActive_ = false;
+        hoverFolderIndex_ = QModelIndex();
+        hoverFolderName_.clear();
+        dashTimer_->stop();
+        dropAlphaAnim_->stop();
+        dropAlpha_ = 0.0;
+        viewport()->update();
+
+        const bool ok = model()->dropMimeData(event->mimeData(), Qt::CopyAction, -1, -1, targetParent);
+        if (ok) {
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+        } else {
+            event->ignore();
+        }
+    }
+
     void paintEvent(QPaintEvent* e) override {
         QTreeView::paintEvent(e);
-        if (model() && model()->rowCount() == 0 && emptyTextProvider) {
+
+        const ThemeTokens& t = ThemeManager::instance().tokens();
+        QPainter p(viewport());
+
+        if (model() && model()->rowCount() == 0 && emptyTextProvider && dropAlpha_ < 0.05) {
             const QString msg = emptyTextProvider();
             if (!msg.isEmpty()) {
-                QPainter p(viewport());
-                p.setPen(ThemeManager::instance().tokens().textFaint);
+                p.setPen(t.textFaint);
                 p.drawText(viewport()->rect().adjusted(16, 28, -16, -16),
                            Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, msg);
             }
         }
+
+        if (dropAlpha_ > 0.01) {
+            paintDropOverlay(p, t);
+        }
     }
+
+private:
+    bool canAcceptDrop(const QMimeData* mime, const QObject* source) const {
+        if (!mime || source == this)
+            return false;
+        if (canReceiveDropProvider && !canReceiveDropProvider())
+            return false;
+        if (paneMode_ == FileBrowserPane::Remote) {
+            if (!mime->hasUrls())
+                return false;
+            for (const QUrl& u : mime->urls()) {
+                if (u.isLocalFile())
+                    return true;
+            }
+            return false;
+        }
+        return mime->hasFormat(QStringLiteral("application/x-cove-remote-files"));
+    }
+
+    void summarizeMime(const QMimeData* mime) {
+        dragItemCount_ = 0;
+        dragSingleName_.clear();
+        if (!mime)
+            return;
+
+        if (paneMode_ == FileBrowserPane::Remote && mime->hasUrls()) {
+            for (const QUrl& u : mime->urls()) {
+                if (!u.isLocalFile())
+                    continue;
+                ++dragItemCount_;
+                if (dragItemCount_ == 1)
+                    dragSingleName_ = QFileInfo(u.toLocalFile()).fileName();
+            }
+        } else if (mime->hasFormat(QStringLiteral("application/x-cove-remote-files"))) {
+            const QList<QUrl> urls = mime->urls();
+            for (const QUrl& u : urls) {
+                ++dragItemCount_;
+                if (dragItemCount_ == 1) {
+                    QString path = u.path();
+                    while (path.size() > 1 && path.endsWith(QLatin1Char('/')))
+                        path.chop(1);
+                    dragSingleName_ = path.section(QLatin1Char('/'), -1);
+                }
+            }
+            if (dragItemCount_ == 0)
+                dragItemCount_ = 1;
+        }
+    }
+
+    void updateHoverFolder(const QPoint& pos) {
+        hoverFolderIndex_ = QModelIndex();
+        hoverFolderName_.clear();
+        if (!itemForIndexProvider)
+            return;
+
+        const QModelIndex idx = indexAt(pos);
+        if (!idx.isValid())
+            return;
+        const QModelIndex col0 = idx.sibling(idx.row(), 0);
+        const FileItem item = itemForIndexProvider(col0);
+        if (item.isDirectory() && !item.name().isEmpty()) {
+            hoverFolderIndex_ = col0;
+            hoverFolderName_ = item.name();
+        }
+    }
+
+    void startDropAnimation(bool show) {
+        dropAlphaAnim_->stop();
+        dropAlphaAnim_->setStartValue(dropAlpha_);
+        dropAlphaAnim_->setEndValue(show ? 1.0 : 0.0);
+        dropAlphaAnim_->setDuration(show ? 140 : 110);
+        dropAlphaAnim_->start();
+
+        if (show) {
+            if (!dashTimer_->isActive())
+                dashTimer_->start();
+        } else {
+            dashTimer_->stop();
+        }
+    }
+
+    QPixmap buildDragPixmap(const QModelIndexList& selected) const {
+        const ThemeTokens& t = ThemeManager::instance().tokens();
+        const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
+        const int count = selected.size();
+
+        QString label;
+        bool singleIsDir = false;
+        if (count == 1 && itemForIndexProvider) {
+            const FileItem item = itemForIndexProvider(selected.constFirst());
+            label = item.name();
+            singleIsDir = item.isDirectory();
+        }
+        if (label.isEmpty()) {
+            label = (count == 1) ? tr("1 item") : tr("%1 items").arg(count);
+        }
+
+        QFont textFont = font();
+        textFont.setWeight(QFont::Medium);
+        const QFontMetrics fm(textFont);
+        const QString elided = fm.elidedText(label, Qt::ElideMiddle, 190);
+
+        QFont badgeFont = font();
+        badgeFont.setPointSizeF(std::max(8.0, font().pointSizeF() - 1.5));
+        badgeFont.setWeight(QFont::DemiBold);
+        const QFontMetrics bfm(badgeFont);
+        const QString countText = count > 1 ? QString::number(count) : QString();
+        const int badgeW = count > 1 ? std::max(20, bfm.horizontalAdvance(countText) + 12) : 0;
+
+        constexpr int kPadX = 10;
+        constexpr int kIconSize = 15;
+        constexpr int kGap = 7;
+        constexpr int kHeight = 32;
+        const int textW = fm.horizontalAdvance(elided);
+        const int logicalW = kPadX + kIconSize + kGap + textW + (badgeW > 0 ? (kGap + badgeW) : 0) + kPadX;
+
+        QImage img(static_cast<int>(std::ceil((logicalW + 4) * dpr)),
+                   static_cast<int>(std::ceil((kHeight + 4) * dpr)),
+                   QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        img.setDevicePixelRatio(dpr);
+
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const QRectF pillRect(2.0, 2.0, logicalW, kHeight);
+        QColor bg = t.surface;
+        bg.setAlpha(242);
+        p.setBrush(bg);
+        p.setPen(QPen(t.accent, 1.5));
+        p.drawRoundedRect(pillRect, 8.0, 8.0);
+
+        const QString iconName = (paneMode_ == FileBrowserPane::Local)
+            ? QStringLiteral("upload")
+            : QStringLiteral("download");
+        const QIcon transferIcon = icons::tinted(iconName, t.accent);
+        const QRect iconRect(2 + kPadX, 2 + (kHeight - kIconSize) / 2, kIconSize, kIconSize);
+        transferIcon.paint(&p, iconRect);
+
+        Q_UNUSED(singleIsDir)
+        p.setFont(textFont);
+        p.setPen(t.text);
+        const QRect textRect(iconRect.right() + 1 + kGap, 2, textW + 2, kHeight);
+        p.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
+
+        if (badgeW > 0) {
+            const int badgeH = 18;
+            const QRectF badgeRect(textRect.right() + kGap, 2 + (kHeight - badgeH) / 2.0, badgeW, badgeH);
+            p.setPen(Qt::NoPen);
+            p.setBrush(t.accent);
+            p.drawRoundedRect(badgeRect, badgeH / 2.0, badgeH / 2.0);
+            p.setFont(badgeFont);
+            p.setPen(t.accentText);
+            p.drawText(badgeRect, Qt::AlignCenter, countText);
+        }
+
+        p.end();
+        QPixmap pm = QPixmap::fromImage(img);
+        pm.setDevicePixelRatio(dpr);
+        return pm;
+    }
+
+    void paintDropOverlay(QPainter& p, const ThemeTokens& t) const {
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setOpacity(dropAlpha_);
+
+        const QRect vp = viewport()->rect();
+
+        // Subtle tinted wash across the drop target pane
+        QColor wash = t.accent;
+        wash.setAlpha(t.dark ? 20 : 14);
+        p.fillRect(vp, wash);
+
+        // Highlight specific hovered target folder row if cursor is over one
+        if (hoverFolderIndex_.isValid()) {
+            const QRect r = visualRect(hoverFolderIndex_);
+            if (r.isValid()) {
+                QRectF rowRect(8.0, r.top() + 1.0, vp.width() - 16.0, r.height() - 2.0);
+                QColor rowFill = t.accent;
+                rowFill.setAlpha(t.dark ? 52 : 36);
+                p.setBrush(rowFill);
+                p.setPen(QPen(t.accent, 1.5));
+                p.drawRoundedRect(rowRect, 6.0, 6.0);
+            }
+        }
+
+        // Animated dashed accent border inset inside the pane
+        QPen dashPen(t.accent, 2.0);
+        dashPen.setDashPattern({6.0, 6.0});
+        dashPen.setDashOffset(dashOffset_);
+        p.setPen(dashPen);
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(vp).adjusted(5.0, 5.0, -5.0, -5.0), 8.0, 8.0);
+
+        // Floating transfer pill card
+        const bool isUpload = (paneMode_ == FileBrowserPane::Remote);
+        QString title;
+        if (dragItemCount_ == 1 && !dragSingleName_.isEmpty()) {
+            title = isUpload
+                ? tr("Upload %1").arg(dragSingleName_)
+                : tr("Download %1").arg(dragSingleName_);
+        } else {
+            const int n = std::max(1, dragItemCount_);
+            title = isUpload
+                ? tr("Upload %n item(s)", nullptr, n)
+                : tr("Download %n item(s)", nullptr, n);
+        }
+
+        const QString targetName = !hoverFolderName_.isEmpty()
+            ? hoverFolderName_
+            : (currentDirLabelProvider ? currentDirLabelProvider() : QStringLiteral("/"));
+        const QString subtitle = tr("Drop into %1").arg(targetName);
+
+        QFont titleFont = font();
+        titleFont.setWeight(QFont::DemiBold);
+        QFont subFont = font();
+        subFont.setPointSizeF(std::max(8.5, font().pointSizeF() - 1.0));
+
+        const QFontMetrics tfm(titleFont);
+        const QFontMetrics sfm(subFont);
+        const int maxTextW = std::max(120, vp.width() - 110);
+        const QString elidedTitle = tfm.elidedText(title, Qt::ElideMiddle, maxTextW);
+        const QString elidedSub = sfm.elidedText(subtitle, Qt::ElideMiddle, maxTextW);
+
+        const int textColW = std::max(tfm.horizontalAdvance(elidedTitle), sfm.horizontalAdvance(elidedSub));
+        constexpr int kBadgeCircle = 34;
+        constexpr int kCardPadX = 14;
+        constexpr int kCardPadY = 10;
+        constexpr int kCardGap = 11;
+        const int cardW = std::min(vp.width() - 28, kCardPadX + kBadgeCircle + kCardGap + textColW + kCardPadX);
+        const int cardH = std::max(kBadgeCircle, tfm.height() + sfm.height() + 2) + kCardPadY * 2;
+
+        const bool isEmptyList = (!model() || model()->rowCount() == 0);
+        const int cardX = (vp.width() - cardW) / 2;
+        const int cardY = isEmptyList
+            ? std::max(16, (vp.height() - cardH) / 2)
+            : std::max(16, vp.height() - cardH - 18);
+        const QRectF cardRect(cardX, cardY, cardW, cardH);
+
+        QColor cardBg = t.surface;
+        cardBg.setAlpha(242);
+        p.setBrush(cardBg);
+        p.setPen(QPen(t.accent, 1.5));
+        p.drawRoundedRect(cardRect, 10.0, 10.0);
+
+        const QRectF circleRect(cardRect.left() + kCardPadX,
+                                cardRect.top() + (cardRect.height() - kBadgeCircle) / 2.0,
+                                kBadgeCircle, kBadgeCircle);
+        QColor circleBg = t.accent;
+        circleBg.setAlpha(t.dark ? 44 : 30);
+        p.setPen(Qt::NoPen);
+        p.setBrush(circleBg);
+        p.drawEllipse(circleRect);
+
+        const QIcon arrowIcon = icons::tinted(
+            isUpload ? QStringLiteral("upload") : QStringLiteral("download"), t.accent);
+        arrowIcon.paint(&p, circleRect.adjusted(8, 8, -8, -8).toRect());
+
+        const qreal textLeft = circleRect.right() + kCardGap;
+        const qreal textAvailW = cardRect.right() - kCardPadX - textLeft;
+        const qreal totalTextH = tfm.height() + sfm.height() + 2;
+        const qreal textTop = cardRect.top() + (cardRect.height() - totalTextH) / 2.0;
+
+        p.setFont(titleFont);
+        p.setPen(t.text);
+        p.drawText(QRectF(textLeft, textTop, textAvailW, tfm.height()),
+                   Qt::AlignLeft | Qt::AlignVCenter, elidedTitle);
+
+        p.setFont(subFont);
+        p.setPen(t.textDim);
+        p.drawText(QRectF(textLeft, textTop + tfm.height() + 2, textAvailW, sfm.height()),
+                   Qt::AlignLeft | Qt::AlignVCenter, elidedSub);
+
+        p.restore();
+    }
+
+    FileBrowserPane::Mode paneMode_;
+    QVariantAnimation* dropAlphaAnim_ = nullptr;
+    QTimer* dashTimer_ = nullptr;
+    qreal dropAlpha_ = 0.0;
+    qreal dashOffset_ = 0.0;
+    bool dragActive_ = false;
+    int dragItemCount_ = 0;
+    QString dragSingleName_;
+    QModelIndex hoverFolderIndex_;
+    QString hoverFolderName_;
 };
 
 QToolButton* makeIconButton(const QIcon& icon, const QString& tooltip, QWidget* parent) {
@@ -176,18 +599,33 @@ void FileBrowserPane::setupUi() {
     layout->addWidget(subHeader);
 
     // Main file list
-    auto* emptyTree = new EmptyStateTreeView(this);
-    emptyTree->emptyTextProvider = [this]() {
+    auto* browserTree = new FileBrowserTreeView(mode_, this);
+    browserTree->emptyTextProvider = [this]() {
         const QString f = filterEdit_->text().trimmed();
         return f.isEmpty() ? tr("This folder is empty") : tr("No items match \"%1\"").arg(f);
     };
-    treeView_ = emptyTree;
+    browserTree->canReceiveDropProvider = [this]() {
+        if (mode_ == Local)
+            return true;
+        return handler_ && handler_->isConnected();
+    };
+    browserTree->currentDirLabelProvider = [this]() {
+        QString cur = currentPath();
+        while (cur.size() > 1 && cur.endsWith(QLatin1Char('/')))
+            cur.chop(1);
+        const QString base = cur.section(QLatin1Char('/'), -1);
+        return base.isEmpty() ? cur : base;
+    };
+    browserTree->itemForIndexProvider = [this](const QModelIndex& proxyIdx) {
+        return fileItemForProxyIndex(proxyIdx);
+    };
+    treeView_ = browserTree;
     treeView_->setObjectName(QStringLiteral("paneTree"));
     treeView_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     treeView_->setSelectionBehavior(QAbstractItemView::SelectRows);
     treeView_->setDragEnabled(true);
     treeView_->setAcceptDrops(true);
-    treeView_->setDropIndicatorShown(true);
+    treeView_->setDropIndicatorShown(false);
     treeView_->setDragDropMode(QAbstractItemView::DragDrop);
     treeView_->setDefaultDropAction(Qt::CopyAction);
     treeView_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -300,6 +738,9 @@ void FileBrowserPane::setupConnections() {
             this, &FileBrowserPane::onSelectionChanged);
 
     connect(proxyModel_, &QAbstractItemModel::modelReset, this, [this]() {
+        if (pendingScrollToTop_) {
+            scrollToTop();
+        }
         updateFooter();
         updateLoadMoreBanner();
         treeView_->viewport()->update();
@@ -423,10 +864,14 @@ void FileBrowserPane::setupConnections() {
 void FileBrowserPane::setConnectionInfo(const Connection& connection) {
     connectionProtocol_ = connection.protocol();
     hasConnectionInfo_ = true;
-    badgeLabel_->setText(protocolToString(connection.protocol()).toUpper());
+    const QString proto = protocolToString(connection.protocol()).toUpper();
+    badgeLabel_->setText(proto);
     titleLabel_->setText(connection.displayName());
-    titleLabel_->setToolTip(QStringLiteral("%1 — %2").arg(
-        protocolToString(connection.protocol()).toUpper(), connection.displayName()));
+    const QString endpoint = connection.endpointDisplayName();
+    const QString tooltip = (!connection.label().isEmpty() && !endpoint.isEmpty() && endpoint != connection.label())
+        ? QStringLiteral("%1 · %2 — %3").arg(proto, connection.label(), endpoint)
+        : QStringLiteral("%1 — %2").arg(proto, connection.displayName());
+    titleLabel_->setToolTip(tooltip);
     updateBadgeStyle();
 }
 
@@ -472,6 +917,10 @@ void FileBrowserPane::setShowHidden(bool show) {
 }
 
 void FileBrowserPane::setHandler(ProtocolHandlerPtr handler) {
+    pendingScrollToTop_ = true;
+    treeView_->clearSelection();
+    treeView_->setCurrentIndex(QModelIndex());
+
     handler_ = std::move(handler);
     if (mode_ == Remote && remoteModel_)
         remoteModel_->setHandler(handler_);
@@ -486,6 +935,13 @@ void FileBrowserPane::setHandler(ProtocolHandlerPtr handler) {
     } else {
         breadcrumbBar_->setPath({});
     }
+    scrollToTop();
+    QTimer::singleShot(0, this, [this]() {
+        if (pendingScrollToTop_) {
+            pendingScrollToTop_ = false;
+            scrollToTop();
+        }
+    });
     updateLoadMoreBanner();
     updateFooter();
 }
@@ -508,6 +964,19 @@ void FileBrowserPane::refresh() {
     updateFooter();
 }
 
+void FileBrowserPane::scrollToTop() {
+    if (!treeView_)
+        return;
+    if (proxyModel_ && proxyModel_->rowCount() > 0) {
+        treeView_->scrollTo(proxyModel_->index(0, 0), QAbstractItemView::PositionAtTop);
+    }
+    if (QScrollBar* vbar = treeView_->verticalScrollBar())
+        vbar->setValue(0);
+    if (QScrollBar* hbar = treeView_->horizontalScrollBar())
+        hbar->setValue(0);
+    treeView_->scrollToTop();
+}
+
 void FileBrowserPane::navigateTo(const QString& path, bool recordHistory) {
     if (path.isEmpty())
         return;
@@ -524,13 +993,17 @@ void FileBrowserPane::navigateTo(const QString& path, bool recordHistory) {
         targetPath = dir.absolutePath();
     }
 
+    const QString previousPath = currentPath();
     if (recordHistory) {
-        const QString current = currentPath();
-        if (!current.isEmpty() && current != targetPath) {
-            backHistory_.append(current);
+        if (!previousPath.isEmpty() && previousPath != targetPath) {
+            backHistory_.append(previousPath);
             forwardHistory_.clear();
         }
     }
+
+    pendingScrollToTop_ = true;
+    treeView_->clearSelection();
+    treeView_->setCurrentIndex(QModelIndex());
 
     if (mode_ == Local) {
         if (localModel_)
@@ -542,6 +1015,13 @@ void FileBrowserPane::navigateTo(const QString& path, bool recordHistory) {
 
     filterEdit_->clear();
     breadcrumbBar_->setPath(targetPath);
+    scrollToTop();
+    QTimer::singleShot(0, this, [this]() {
+        if (pendingScrollToTop_) {
+            pendingScrollToTop_ = false;
+            scrollToTop();
+        }
+    });
     updateHistoryButtons();
     updateLoadMoreBanner();
     updateFooter();

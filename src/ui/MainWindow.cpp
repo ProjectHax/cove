@@ -1,6 +1,7 @@
 #include "ui/MainWindow.hpp"
 
 #include "core/config/Config.hpp"
+#include "core/config/SessionStore.hpp"
 #include "core/utils/ThemeManager.hpp"
 #include "managers/BookmarkManager.hpp"
 #include "managers/ConnectionManager.hpp"
@@ -30,7 +31,9 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QMimeData>
+#include <QPointer>
 #include <QSplitter>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUrl>
@@ -603,7 +606,19 @@ void MainWindow::loadSettings() {
     transferQueue_->setVisible(showDrawer);
     statusBar_->setDrawerExpanded(showDrawer);
 
-    localPane_->setCurrentPath(config.defaultLocalDirectory());
+    SessionStore::instance().load();
+
+    QString initialLocal = config.defaultLocalDirectory();
+    if (config.restoreLastSession()) {
+        const QString savedLocal = SessionStore::instance().localPath();
+        if (!savedLocal.isEmpty() && QDir(savedLocal).exists()) {
+            initialLocal = savedLocal;
+        }
+    }
+    if (initialLocal.isEmpty() || !QDir(initialLocal).exists()) {
+        initialLocal = QDir::homePath();
+    }
+    localPane_->setCurrentPath(initialLocal);
     const bool hidden = config.showHiddenFiles();
     showHiddenAct_->setChecked(hidden);
     localPane_->setShowHidden(hidden);
@@ -615,7 +630,100 @@ void MainWindow::loadSettings() {
         config.bandwidthLimitEnabled() ? config.bandwidthLimit() : 0);
 }
 
+void MainWindow::saveSessionState() {
+    SessionStore& store = SessionStore::instance();
+    if (localPane_) {
+        store.setLocalPath(localPane_->currentPath());
+    }
+
+    QList<SavedTab> savedTabs;
+    int activeIdx = -1;
+    if (remoteTabs_) {
+        for (const auto& tab : remoteTabs_->openTabs()) {
+            auto conn = ConnectionManager::instance().getConnection(tab.connectionId);
+            if (!conn)
+                continue;
+            const QString path = tab.currentPath.isEmpty() ? conn->currentPath() : tab.currentPath;
+            store.rememberRemotePath(conn->bookmarkId(), SessionStore::endpointKey(*conn), path);
+            if (!conn->bookmarkId().isNull()) {
+                if (tab.active)
+                    activeIdx = savedTabs.size();
+                savedTabs.append(SavedTab{conn->bookmarkId(), path});
+            }
+        }
+    }
+    store.setOpenTabs(savedTabs, activeIdx);
+    store.save();
+}
+
+void MainWindow::restoreLastSession() {
+    if (!Config::instance().restoreLastSession())
+        return;
+
+    const QList<SavedTab> tabs = SessionStore::instance().openTabs();
+    if (tabs.isEmpty())
+        return;
+
+    const int activeIdx = SessionStore::instance().activeTabIndex();
+    QPointer<MainWindow> self(this);
+
+    QTimer::singleShot(100, this, [self, tabs, activeIdx]() {
+        if (!self)
+            return;
+
+        QList<ConnectionId> openedIds;
+        int failedCount = 0;
+        const int restoreTimeout = std::min(Config::instance().connectionTimeout(), 10);
+
+        for (const SavedTab& tab : tabs) {
+            auto bmOpt = BookmarkManager::instance().findById(tab.bookmarkId);
+            if (!bmOpt)
+                continue;
+
+            const Bookmark& bm = *bmOpt;
+            // Skip bookmarks that would block startup with an interactive password dialog.
+            if (bm.protocol() != Protocol::S3 &&
+                bm.authMethod() == AuthMethod::Password &&
+                !bm.savePassword() &&
+                bm.password().isEmpty()) {
+                continue;
+            }
+            if (bm.protocol() == Protocol::S3 &&
+                !bm.savePassword() &&
+                bm.s3SecretKey().isEmpty()) {
+                continue;
+            }
+
+            const QString targetPath = !tab.remotePath.isEmpty()
+                ? tab.remotePath
+                : SessionStore::instance().lastRemotePath(bm.id(), SessionStore::endpointKey(bm));
+
+            auto res = ConnectionManager::instance().connectBookmark(
+                bm, QString(), targetPath, restoreTimeout);
+            if (res) {
+                openedIds.append(res.value());
+            } else {
+                ++failedCount;
+            }
+        }
+
+        if (!openedIds.isEmpty() && self->remoteTabs_) {
+            const int targetIdx = (activeIdx >= 0 && activeIdx < openedIds.size())
+                ? activeIdx
+                : (openedIds.size() - 1);
+            self->remoteTabs_->setActiveSession(openedIds[targetIdx]);
+        }
+
+        if (failedCount > 0 && self->statusBar_) {
+            self->statusBar_->showMessage(
+                tr("Could not reconnect %n saved session(s).", nullptr, failedCount), 5000);
+        }
+    });
+}
+
 void MainWindow::saveSettings() {
+    saveSessionState();
+
     Config& config = Config::instance();
     if (!config.saveWindowState())
         return;
@@ -657,7 +765,7 @@ void MainWindow::dropEvent(QDropEvent* event) {
     }
 }
 
-bool MainWindow::connectInternal(const ConnectionParams& params) {
+bool MainWindow::connectInternal(const ConnectionParams& params, const QString& preferredRemotePath) {
     ConnectionParams effective = params;
     const auto& cfg = Config::instance();
     if (effective.timeout <= 0)
@@ -665,7 +773,13 @@ bool MainWindow::connectInternal(const ConnectionParams& params) {
     effective.passiveMode = cfg.ftpPassiveMode();
     effective.verifyHostKey = cfg.verifyHostKeys();
 
-    auto result = ConnectionManager::instance().connect(effective);
+    QString targetPath = preferredRemotePath;
+    if (targetPath.isEmpty() && effective.remotePath.isEmpty() && cfg.restoreLastSession()) {
+        targetPath = SessionStore::instance().lastRemotePath(
+            effective.bookmarkId, SessionStore::endpointKey(effective));
+    }
+
+    auto result = ConnectionManager::instance().connect(effective, targetPath);
     if (!result) {
         Dialogs::critical(this, tr("Connection Error"), result.error().message);
         return false;
@@ -678,9 +792,13 @@ void MainWindow::onConnect() {
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    const ConnectionParams params = dialog.connectionParams();
-    if (dialog.saveAsBookmark())
-        BookmarkManager::instance().addBookmark(dialog.toBookmark());
+    ConnectionParams params = dialog.connectionParams();
+    if (dialog.saveAsBookmark()) {
+        const Bookmark bm = dialog.toBookmark();
+        BookmarkManager::instance().addBookmark(bm);
+        params.bookmarkId = bm.id();
+        params.label = bm.name().trimmed();
+    }
 
     connectInternal(params);
 }
@@ -691,9 +809,14 @@ void MainWindow::onConnectWithParams(const ConnectionParams& params, bool openDi
         dialog.setConnectionParams(params);
         if (dialog.exec() != QDialog::Accepted)
             return;
-        if (dialog.saveAsBookmark())
-            BookmarkManager::instance().addBookmark(dialog.toBookmark());
-        connectInternal(dialog.connectionParams());
+        ConnectionParams updated = dialog.connectionParams();
+        if (dialog.saveAsBookmark()) {
+            const Bookmark bm = dialog.toBookmark();
+            BookmarkManager::instance().addBookmark(bm);
+            updated.bookmarkId = bm.id();
+            updated.label = bm.name().trimmed();
+        }
+        connectInternal(updated);
     } else {
         connectInternal(params);
     }
@@ -722,8 +845,19 @@ void MainWindow::connectBookmarkByName(const QString& name) {
 
 void MainWindow::onDisconnectActive() {
     const ConnectionId id = remoteTabs_->activeConnectionId();
-    if (!id.isNull())
+    if (!id.isNull()) {
+        if (FileBrowserPane* pane = remoteTabs_->activeRemotePane()) {
+            if (auto conn = ConnectionManager::instance().getConnection(id)) {
+                const QString path = pane->currentPath().isEmpty()
+                    ? conn->currentPath()
+                    : pane->currentPath();
+                SessionStore::instance().rememberRemotePath(
+                    conn->bookmarkId(), SessionStore::endpointKey(*conn), path);
+                SessionStore::instance().save();
+            }
+        }
         ConnectionManager::instance().disconnect(id);
+    }
 }
 
 void MainWindow::onNewBookmark() {
@@ -743,8 +877,14 @@ void MainWindow::onEditBookmark() {
 
     BookmarkDialog dialog(this);
     dialog.setBookmark(*bookmark);
-    if (dialog.exec() == QDialog::Accepted)
-        BookmarkManager::instance().updateBookmark(dialog.bookmark());
+    if (dialog.exec() == QDialog::Accepted) {
+        const Bookmark updated = dialog.bookmark();
+        BookmarkManager::instance().updateBookmark(updated);
+        if (updated.remotePath() != bookmark->remotePath()) {
+            SessionStore::instance().clearBookmarkRemotePath(updated);
+            SessionStore::instance().save();
+        }
+    }
 }
 
 void MainWindow::onImportBookmarks() {
@@ -799,6 +939,7 @@ void MainWindow::onShowPreferences() {
         titleBarOverride_.reset();
 
     cfg.setSaveWindowState(dlg.saveWindowState());
+    cfg.setRestoreLastSession(dlg.restoreLastSession());
     cfg.setAutoOpenTransferDrawer(dlg.autoOpenTransferDrawer());
 
     cfg.setShowHiddenFiles(dlg.showHiddenFiles());
@@ -865,7 +1006,13 @@ void MainWindow::onBookmarkConnect(const Bookmark& bookmark) {
             return;
     }
 
-    auto result = ConnectionManager::instance().connectBookmark(bookmark, password);
+    QString rememberedPath;
+    if (Config::instance().restoreLastSession()) {
+        rememberedPath = SessionStore::instance().lastRemotePath(
+            bookmark.id(), SessionStore::endpointKey(bookmark));
+    }
+
+    auto result = ConnectionManager::instance().connectBookmark(bookmark, password, rememberedPath);
     if (!result) {
         Dialogs::critical(this, tr("Connection Error"), result.error().message);
         return;
