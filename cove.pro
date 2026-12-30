@@ -3,7 +3,7 @@
 # Qt Project File for qmake / Qt Creator
 #-------------------------------------------------
 
-QT += core gui widgets network concurrent
+QT += core gui widgets network concurrent svg
 unix:!macx: QT += dbus
 
 CONFIG += c++20

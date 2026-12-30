@@ -210,6 +210,7 @@ target_link_libraries(cove PRIVATE
     Qt6::Widgets
     Qt6::Network
     Qt6::Concurrent
+    Qt6::Svg
     $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<NOT:$<PLATFORM_ID:Windows>>>:Qt6::DBus>
     CURL::libcurl
     LibSSH2::LibSSH2

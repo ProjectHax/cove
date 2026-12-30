@@ -99,6 +99,7 @@ target_link_libraries(test_ui_helpers
         cove_test_utils
         Qt6::Core
         Qt6::Widgets
+        Qt6::Svg
         Qt6::Test
         $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<NOT:$<PLATFORM_ID:Windows>>>:Qt6::DBus>
         ${QTKEYCHAIN_LIBRARIES}

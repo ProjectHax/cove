@@ -2,14 +2,13 @@
 
 #include "core/utils/ThemeManager.hpp"
 
-#include <QBuffer>
 #include <QFile>
 #include <QHash>
 #include <QIconEngine>
-#include <QImageReader>
 #include <QPainter>
 #include <QPixmap>
 #include <QPixmapCache>
+#include <QSvgRenderer>
 
 #include <algorithm>
 #include <cmath>
@@ -62,13 +61,17 @@ QPixmap renderRecoloredSvg(const QString& name, const QByteArray& rawSvg,
         colored.replace("#5A5A5A", hex);
     }
 
-    QBuffer buf(&colored);
-    buf.open(QIODevice::ReadOnly);
-    QImageReader reader(&buf, "svg");
-    reader.setScaledSize(pixelSize);
-    QImage img = reader.read();
-    if (img.isNull())
+    QSvgRenderer renderer(colored);
+    if (!renderer.isValid())
         return {};
+
+    QImage img(pixelSize, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter painter(&img);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    renderer.render(&painter, QRectF(0, 0, pixelSize.width(), pixelSize.height()));
+    painter.end();
 
     QPixmap pm = QPixmap::fromImage(std::move(img));
     pm.setDevicePixelRatio(scale);

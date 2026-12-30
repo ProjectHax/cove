@@ -94,7 +94,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             g++ cmake ninja-build pkg-config dpkg-dev file \
             qt6-base-dev qt6-base-dev-tools qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools \
-            libqt6svg6 libgl-dev \
+            qt6-svg-dev libqt6svg6 libgl-dev \
             libcurl4-openssl-dev libssh2-1-dev libneon27-dev \
             qtkeychain-qt6-dev nlohmann-json3-dev \
             libssl-dev libsecret-1-dev libwayland-dev
@@ -253,6 +253,11 @@ jobs:
           # Qts ship libqwayland-egl.so + libqwayland-generic.so. Take whichever exist.
           EXTRA_PLATFORM_PLUGINS="$(cd "$QT_ROOT_DIR/plugins/platforms" && ls libqwayland*.so | paste -sd ';')"
           export EXTRA_PLATFORM_PLUGINS
+          # Ensure SVG icon engine (iconengines/libqsvgicon.so) is always deployed.
+          export EXTRA_QT_MODULES="svg"
+          # Provide a 256x256 PNG icon at AppDir root so appimagetool generates a valid .DirIcon.
+          cp resources/icons/cove-256.png AppDir/cove.png
+          ln -sf cove.png AppDir/.DirIcon
           # Cove does not use QtSql; remove unused SQL drivers whose client libs
           # (e.g. libmimerapi.so) are not installed on the runner.
           rm -rf "$QT_ROOT_DIR/plugins/sqldrivers"
@@ -260,16 +265,20 @@ jobs:
           mv Cove*-"${arch}".AppImage "cove-linux-${arch}.AppImage" 2>/dev/null \
             || mv [Cc]ove*.AppImage "cove-linux-${arch}.AppImage"
       # A missing plugin doesn't fail linuxdeploy; it fails the user at runtime
-      # (no TLS, blurry XWayland, missing SVG icons, ...).
+      # (blurry XWayland, missing SVG icons, missing protocol/crypto libs, ...).
       - name: Check the bundled plugins
         run: |
           set -eu
           missing=0
           for p in platforms/libqxcb.so 'platforms/libqwayland*.so' \
-                   tls/libqopensslbackend.so \
                    iconengines/libqsvgicon.so imageformats/libqsvg.so; do
             # shellcheck disable=SC2086 # $p may be a glob
-            if ls AppDir/usr/plugins/$p >/dev/null 2>&1; then echo "  ok       $p"; else echo "  MISSING  $p"; missing=1; fi
+            if ls AppDir/usr/plugins/$p >/dev/null 2>&1; then echo "  ok       plugins/$p"; else echo "  MISSING  plugins/$p"; missing=1; fi
+          done
+          for lib in 'libQt6Svg.so.*' 'libssl.so.*' 'libcrypto.so.*' \
+                     'libcurl.so.*' 'libssh2.so.*' 'libneon.so.*' 'libqt6keychain.so.*'; do
+            # shellcheck disable=SC2086 # $lib is a glob
+            if ls AppDir/usr/lib/$lib >/dev/null 2>&1; then echo "  ok       lib/$lib"; else echo "  MISSING  lib/$lib"; missing=1; fi
           done
           if [ -d "AppDir/usr/plugins/wayland-shell-integration" ]; then
             echo "  ok       plugins/wayland-shell-integration"
@@ -365,6 +374,8 @@ jobs:
           rm -rf "$QT_ROOT_DIR/plugins/sqldrivers"
           macdeployqt "$app" -verbose=1
           lipo -info "$app/Contents/MacOS/cove"
+          test -f "$app/Contents/PlugIns/iconengines/libqsvgicon.dylib"
+          test -f "$app/Contents/PlugIns/imageformats/libqsvg.dylib"
           rm -rf Cove.app && ditto "$app" Cove.app
       - name: Sign, notarize + package
         env:
@@ -521,9 +532,38 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          & .\dist\cove.exe --version
-          & .\dist\cove.exe --config-dir "$env:RUNNER_TEMP\cfg" --grab "$env:RUNNER_TEMP\cove.png"
-          if (-not (Test-Path "$env:RUNNER_TEMP\cove.png") -or (Get-Item "$env:RUNNER_TEMP\cove.png").Length -eq 0) {
+          $ErrorActionPreference = 'Stop'
+          foreach ($rel in @(
+            'dist\cove.exe',
+            'dist\Qt6Core.dll',
+            'dist\Qt6Widgets.dll',
+            'dist\Qt6Svg.dll',
+            'dist\qt6keychain.dll',
+            'dist\platforms\qwindows.dll',
+            'dist\iconengines\qsvgicon.dll',
+            'dist\imageformats\qsvg.dll'
+          )) {
+            if (-not (Test-Path $rel)) { throw "Missing deployed file: $rel" }
+          }
+          # Remove Qt bin from PATH so the smoke-test proves dist\ is self-contained for DLLs.
+          # (QT_PLUGIN_PATH still supplies qoffscreen.dll, which windeployqt intentionally omits.)
+          $qtBin = [regex]::Escape("$env:QT_ROOT_DIR\bin")
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and ($_ -notmatch "^$qtBin\\?$") }) -join ';'
+          $exe = (Resolve-Path '.\dist\cove.exe').Path
+          $shot = "$env:RUNNER_TEMP\cove.png"
+          Remove-Item $shot -Force -ErrorAction SilentlyContinue
+          # cove.exe is a GUI-subsystem binary; PowerShell's '&' returns immediately without waiting.
+          $proc = Start-Process -FilePath $exe `
+            -ArgumentList @('--config-dir', "$env:RUNNER_TEMP\cfg", '--grab', $shot) `
+            -PassThru
+          if (-not $proc.WaitForExit(30000)) {
+            $proc.Kill()
+            throw "Windows smoke-test timed out after 30s"
+          }
+          if ($proc.ExitCode -ne 0) {
+            throw "Windows smoke-test exited with code $($proc.ExitCode)"
+          }
+          if (-not (Test-Path $shot) -or (Get-Item $shot).Length -eq 0) {
             throw "Windows smoke-test failed to produce screenshot"
           }
       # jsign is Java; not every runner image ships a JRE (windows-11-arm).

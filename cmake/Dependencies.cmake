@@ -1,5 +1,5 @@
 # Find Qt6
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent)
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent Svg)
 if(NOT APPLE AND NOT WIN32)
     find_package(Qt6 REQUIRED COMPONENTS DBus)
 endif()
