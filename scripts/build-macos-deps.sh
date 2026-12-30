@@ -124,10 +124,9 @@ for arch in arm64 x86_64; do
     LDFLAGS="-L$PREFIX/lib -arch $arch -isysroot $SDKROOT -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" \
     LIBS="-lssl -lcrypto -lxml2 -lz" \
     ./configure --host="$host_triple" --prefix="$WORK/neon-stage-$arch" \
-      --enable-static --disable-shared --with-ssl=openssl --with-libxml2 --disable-nls
+      --enable-static --disable-shared --with-ssl=openssl --with-libxml2 --without-gssapi --disable-nls
     make -j"$JOBS" -C src
-    make -C src install
-    make install-headers install-config
+    make install-lib install-headers install-config
   )
 done
 cp -R "$WORK/neon-stage-arm64/include/neon" "$PREFIX/include/"
@@ -141,6 +140,7 @@ mkdir -p "$WORK/json"
 tar -xzf "$WORK/json.tar.gz" -C "$WORK/json" --strip-components=1
 cmake -S "$WORK/json" -B "$WORK/json-build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DJSON_BuildTests=OFF
 cmake --install "$WORK/json-build"

@@ -344,7 +344,7 @@ jobs:
           version: ${{ env.QT_VERSION }}
           cache: true
       - name: Cache universal macOS dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/macos-deps
           key: macos-deps-v1-${{ env.QT_VERSION }}-${{ hashFiles('scripts/build-macos-deps.sh') }}
@@ -449,7 +449,7 @@ jobs:
           }
           "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Cache vcpkg packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ env.VCPKG_ROOT }}\installed\${{ matrix.triplet }}
           key: vcpkg-${{ matrix.triplet }}-curl-libssh2-openssl-json-v1
@@ -459,7 +459,7 @@ jobs:
           & "$env:VCPKG_ROOT\vcpkg.exe" install curl libssh2 openssl nlohmann-json --triplet ${{ matrix.triplet }}
       - name: Cache QtKeychain
         id: cache-qtkeychain
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: C:\qtkeychain-install
           key: qtkeychain-win-${{ matrix.triplet }}-${{ env.QTKEYCHAIN_VERSION }}-qt-${{ env.QT_VERSION }}
@@ -476,7 +476,7 @@ jobs:
           tar -xzf $tar -C C:\qtkeychain-src --strip-components=1
           cmake -S C:\qtkeychain-src -B C:\qtkeychain-build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
             -DCMAKE_INSTALL_PREFIX=C:\qtkeychain-install `
             -DBUILD_WITH_QT6=ON `

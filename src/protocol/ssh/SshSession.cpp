@@ -114,7 +114,11 @@ Result<bool> SshSession::connect(const QString& host, int port, int timeout, boo
         struct addrinfo* result = nullptr;
         int rc = getaddrinfo(hostUtf8.constData(), portUtf8.constData(), &hints, &result);
         if (rc != 0 || !result) {
+#ifdef _WIN32
+            return Error(QStringLiteral("Failed to resolve host: %1").arg(QString::fromWCharArray(gai_strerrorW(rc))));
+#else
             return Error(QStringLiteral("Failed to resolve host: %1").arg(QString::fromUtf8(gai_strerror(rc))));
+#endif
         }
 
         libssh2_socket_t connectedSock = LIBSSH2_INVALID_SOCKET;
@@ -214,8 +218,13 @@ Result<bool> SshSession::connect(const QString& host, int port, int timeout, boo
                 int soError = 0;
                 socklen_t len = sizeof(soError);
                 if (getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soError), &len) != 0 || soError != 0) {
+#ifdef _WIN32
+                    lastConnErr = QStringLiteral("Connection failed (WSA error %1)")
+                        .arg(soError ? soError : WSAGetLastError());
+#else
                     lastConnErr = QStringLiteral("Connection failed: %1")
                         .arg(QString::fromUtf8(std::strerror(soError ? soError : errno)));
+#endif
                     closeRawSocket(sock);
                     continue;
                 }
