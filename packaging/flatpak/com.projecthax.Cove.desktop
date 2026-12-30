@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Cove
+GenericName=File Transfer Client
+Comment=Multi-protocol file transfer client (SFTP, FTP, S3, WebDAV)
+Exec=cove %U
+Icon=com.projecthax.Cove
+Terminal=false
+Type=Application
+Categories=Network;FileTransfer;Qt;
+Keywords=sftp;ftp;scp;s3;webdav;file;transfer;upload;download;
+MimeType=x-scheme-handler/sftp;x-scheme-handler/ftp;x-scheme-handler/ftps;x-scheme-handler/s3;x-scheme-handler/webdav;x-scheme-handler/webdavs;
+StartupNotify=true
+StartupWMClass=cove

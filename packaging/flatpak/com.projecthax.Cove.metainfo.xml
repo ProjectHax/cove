@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.projecthax.Cove</id>
+
+  <name>Cove</name>
+  <summary>Multi-protocol file transfer client</summary>
+
+  <developer id="com.projecthax">
+    <name>ProjectHax LLC</name>
+  </developer>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <url type="homepage">https://github.com/projecthax/cove</url>
+  <url type="bugtracker">https://github.com/projecthax/cove/issues</url>
+  <url type="vcs-browser">https://github.com/projecthax/cove</url>
+
+  <description>
+    <p>
+      Cove is a modern multi-protocol file transfer client built with Qt6.
+      It provides a dual-pane interface for seamless file transfers between
+      your local system and remote servers.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Multi-protocol support: SFTP, SCP, FTP, FTPS, S3, WebDAV, WebDAVS</li>
+      <li>Dual-pane local and remote file browser</li>
+      <li>Drag-and-drop file transfers</li>
+      <li>Transfer queue with pause, resume, and cancel</li>
+      <li>Bookmark management with folder organization</li>
+      <li>Bandwidth limiting for uploads and downloads</li>
+      <li>SSH key authentication support</li>
+      <li>Secure credential storage via system keyring</li>
+      <li>Dark theme support with automatic detection</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">com.projecthax.Cove.desktop</launchable>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Main dual-pane workspace in dark mode</caption>
+      <image>https://raw.githubusercontent.com/ProjectHax/cove/master/docs/screenshots/main-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Main dual-pane workspace in light mode</caption>
+      <image>https://raw.githubusercontent.com/ProjectHax/cove/master/docs/screenshots/main-light.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#8b5cf6</color>
+    <color type="primary" scheme_preference="dark">#6366f1</color>
+  </branding>
+
+  <content_rating type="oars-1.1" />
+
+  <categories>
+    <category>Network</category>
+    <category>FileTransfer</category>
+  </categories>
+
+  <keywords>
+    <keyword>sftp</keyword>
+    <keyword>ftp</keyword>
+    <keyword>scp</keyword>
+    <keyword>s3</keyword>
+    <keyword>webdav</keyword>
+    <keyword>file transfer</keyword>
+    <keyword>upload</keyword>
+    <keyword>download</keyword>
+    <keyword>remote</keyword>
+  </keywords>
+
+  <provides>
+    <binary>cove</binary>
+  </provides>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+
+  <recommends>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </recommends>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-30">
+      <description>
+        <p>Initial release of Cove:</p>
+        <ul>
+          <li>Multi-protocol support: SFTP, SCP, FTP, FTPS, S3, WebDAV, and WebDAVS</li>
+          <li>Modern dual-pane workspace with tabbed remote sessions and Quick-Connect hub</li>
+          <li>DPI-aware frameless title bar and automatic system dark/light theme</li>
+          <li>Collapsible transfer drawer with pause, resume, retry, and bandwidth limiting</li>
+          <li>Folder-organized bookmarks with FileZilla import and OS keyring credential storage</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 ProjectHax LLC
+
+# betterleaks configuration for Cove. Used locally and in CI (.github/workflows/ci.yml).
+# Extends the built-in ruleset and adds a generic credential assignment check while
+# allowlisting binary assets and UI translation catalogs.
+title = "Cove betterleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "license text, screenshots, icons, and compiled binary translation catalogs"
+paths = [
+    '''(^|/)LICENSE$''',
+    '''(^|/)docs/screenshots/''',
+    '''(^|/)resources/icons/''',
+    '''(^|/)translations/.*\.qm$''',
+]
+
+[[allowlists]]
+description = "Qt Linguist translation catalogs label password/key UI fields without holding secrets"
+targetRules = ["generic-password", "generic-api-key", "generic-credential-assignment"]
+paths = ['''(^|/)translations/.*\.ts$''']
+
+[[allowlists]]
+description = "QtKeychain source tarball SHA-256 digest (variable name contains 'KEY' from 'QTKEYCHAIN')"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = [
+    '''(^|/)\.github/workflows/(ci|release)\.yml$''',
+    '''(^|/)scripts/build-macos-deps\.sh$''',
+]
+regexes = ['''^a22c708f351431d8736a0ac5c562414f2b7bb919a6292cbca1ff7ac0849cb0a7$''']
+
+[[rules]]
+id = "generic-credential-assignment"
+description = "Assignment of a literal value to an api key, secret, token, password, or passphrase"
+regex = '''(?i)(?:api[_-]?key|apikey|secret[_-]?key|secret|token|passphrase)["']?\s*[:=]\s*["']([A-Za-z0-9/+_\-=.]{16,})["']'''
+secretGroup = 1
+entropy = 3.2
+keywords = ["api_key", "api-key", "apikey", "secret", "token", "passphrase"]
+
+[rules.allowlist]
+description = "obvious placeholders and synthetic test fixtures"
+regexes = [
+    '''(?i)(example|placeholder|changeme|dummy|redacted|your[_-]?(key|token|secret)|x{6,}|<[^>]+>)''',
+]
+stopwords = ["example", "placeholder", "changeme", "dummy", "redacted", "fixture", "synthetic", "demo"]

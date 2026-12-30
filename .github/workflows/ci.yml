@@ -1,0 +1,269 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 ProjectHax LLC
+
+name: ci
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Bundled builds track the current Qt; distro builds use the system Qt.
+  QT_VERSION: "6.10.*"
+  QTKEYCHAIN_VERSION: "0.14.3"
+  QTKEYCHAIN_SHA256: "a22c708f351431d8736a0ac5c562414f2b7bb919a6292cbca1ff7ac0849cb0a7"
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # Secret scanning across full git history with a pinned, checksummed
+  # betterleaks release.
+  # ----------------------------------------------------------------------------
+  betterleaks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install betterleaks (pinned, checksummed)
+        env:
+          BETTERLEAKS_VERSION: "1.8.0"
+          BETTERLEAKS_SHA256: "bc7fc7da4044f4c30c5b5c4cf3354e07e8ca09e135b9da9ef1f767d1de4daa01"
+        run: |
+          set -euo pipefail
+          curl -sSfL -o betterleaks.tar.gz \
+            "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${BETTERLEAKS_SHA256}  betterleaks.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf betterleaks.tar.gz -C "$HOME/.local/bin" betterleaks
+          rm betterleaks.tar.gz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Secret scan (betterleaks, full history)
+        run: betterleaks git --config .betterleaks.toml --redact --no-banner --exit-code 1 -v .
+
+  # ----------------------------------------------------------------------------
+  # Linux against Ubuntu 24.04's own Qt 6.4: the floor the .deb is built
+  # against, so anything newer than Qt 6.4 without a version guard fails here.
+  # ----------------------------------------------------------------------------
+  linux-system-qt:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build pkg-config \
+            qt6-base-dev qt6-base-dev-tools qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools \
+            libqt6svg6 qt6-qpa-plugins libgl-dev \
+            libcurl4-openssl-dev libssh2-1-dev libneon27-dev \
+            qtkeychain-qt6-dev nlohmann-json3-dev \
+            libssl-dev libsecret-1-dev libwayland-dev
+      - name: Configure
+        run: cmake --preset ci
+      - name: Build
+        run: cmake --build --preset ci
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --preset ci
+
+  # ----------------------------------------------------------------------------
+  # Linux against the current Qt (what the AppImage and Flatpak ship).
+  # ----------------------------------------------------------------------------
+  linux-current-qt:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build pkg-config \
+            libgl-dev libegl1 libxkbcommon-dev libfontconfig1-dev \
+            libcurl4-openssl-dev libssh2-1-dev libneon27-dev \
+            nlohmann-json3-dev libssl-dev libsecret-1-dev libwayland-dev
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+      - name: Cache QtKeychain
+        id: cache-qtkeychain
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/qtkeychain-install
+          key: qtkeychain-linux-x86_64-${{ env.QTKEYCHAIN_VERSION }}-qt-${{ env.QT_VERSION }}
+      - name: Build QtKeychain against current Qt
+        if: steps.cache-qtkeychain.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/qtkeychain.tar.gz" \
+            "https://github.com/frankosterfeld/qtkeychain/archive/refs/tags/${QTKEYCHAIN_VERSION}.tar.gz"
+          echo "${QTKEYCHAIN_SHA256}  $RUNNER_TEMP/qtkeychain.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/qtkeychain-src"
+          tar -xzf "$RUNNER_TEMP/qtkeychain.tar.gz" -C "$RUNNER_TEMP/qtkeychain-src" --strip-components=1
+          cmake -S "$RUNNER_TEMP/qtkeychain-src" -B "$RUNNER_TEMP/qtkeychain-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/qtkeychain-install" \
+            -DBUILD_WITH_QT6=ON \
+            -DBUILD_TRANSLATIONS=OFF
+          cmake --build "$RUNNER_TEMP/qtkeychain-build"
+          cmake --install "$RUNNER_TEMP/qtkeychain-build"
+      - name: Configure
+        run: >
+          cmake --preset ci
+          -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$RUNNER_TEMP/qtkeychain-install"
+      - name: Build
+        run: cmake --build --preset ci
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib:$RUNNER_TEMP/qtkeychain-install/lib:${LD_LIBRARY_PATH:-}"
+          ctest --preset ci
+
+  # ----------------------------------------------------------------------------
+  # macOS: one universal (arm64 + x86_64) build, as shipped.
+  # ----------------------------------------------------------------------------
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ensure Ninja
+        run: command -v ninja || brew install ninja
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+      - name: Cache universal macOS dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/macos-deps
+          key: macos-deps-v1-${{ env.QT_VERSION }}-${{ hashFiles('scripts/build-macos-deps.sh') }}
+      - name: Build universal macOS dependencies
+        run: scripts/build-macos-deps.sh "$RUNNER_TEMP/macos-deps"
+      - name: Configure
+        run: >
+          cmake --preset ci
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
+          -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$RUNNER_TEMP/macos-deps"
+          -DOPENSSL_ROOT_DIR="$RUNNER_TEMP/macos-deps"
+      - name: Build
+        run: cmake --build --preset ci
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --preset ci
+
+  # ----------------------------------------------------------------------------
+  # Windows: x64 and native arm64.
+  # ----------------------------------------------------------------------------
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            msvc: amd64
+            host: windows
+            arch: win64_msvc2022_64
+            triplet: x64-windows
+          - runner: windows-11-arm
+            msvc: arm64
+            host: windows_arm64
+            arch: win64_msvc2022_arm64
+            triplet: arm64-windows
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Ensure Ninja
+        shell: pwsh
+        run: if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y }
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: ${{ matrix.host }}
+          arch: ${{ matrix.arch }}
+          cache: true
+      - name: Resolve vcpkg
+        shell: pwsh
+        run: |
+          $root = if ($env:VCPKG_INSTALLATION_ROOT -and (Test-Path "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe")) {
+            $env:VCPKG_INSTALLATION_ROOT
+          } elseif (Test-Path "C:\vcpkg\vcpkg.exe") {
+            "C:\vcpkg"
+          } else {
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git C:\vcpkg
+            & C:\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+            "C:\vcpkg"
+          }
+          "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_ROOT }}\installed\${{ matrix.triplet }}
+          key: vcpkg-${{ matrix.triplet }}-curl-libssh2-openssl-json-v1
+      - name: Install vcpkg dependencies
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_ROOT\vcpkg.exe" install curl libssh2 openssl nlohmann-json --triplet ${{ matrix.triplet }}
+      - name: Cache QtKeychain
+        id: cache-qtkeychain
+        uses: actions/cache@v4
+        with:
+          path: C:\qtkeychain-install
+          key: qtkeychain-win-${{ matrix.triplet }}-${{ env.QTKEYCHAIN_VERSION }}-qt-${{ env.QT_VERSION }}
+      - name: Build QtKeychain from source
+        if: steps.cache-qtkeychain.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tar = "$env:RUNNER_TEMP\qtkeychain.tar.gz"
+          Invoke-WebRequest -Uri "https://github.com/frankosterfeld/qtkeychain/archive/refs/tags/$env:QTKEYCHAIN_VERSION.tar.gz" -OutFile $tar
+          $hash = (Get-FileHash $tar -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:QTKEYCHAIN_SHA256) { throw "QtKeychain SHA256 mismatch: $hash" }
+          New-Item -ItemType Directory -Force -Path C:\qtkeychain-src | Out-Null
+          tar -xzf $tar -C C:\qtkeychain-src --strip-components=1
+          cmake -S C:\qtkeychain-src -B C:\qtkeychain-build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DCMAKE_INSTALL_PREFIX=C:\qtkeychain-install `
+            -DBUILD_WITH_QT6=ON `
+            -DBUILD_TRANSLATIONS=OFF
+          cmake --build C:\qtkeychain-build
+          cmake --install C:\qtkeychain-build
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake --preset ci `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;C:/qtkeychain-install"
+      - name: Build
+        run: cmake --build --preset ci
+      - name: Test
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:VCPKG_ROOT\installed\${{ matrix.triplet }}\bin;C:\qtkeychain-install\bin;$env:PATH"
+          ctest --preset ci

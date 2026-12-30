@@ -1,0 +1,622 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 ProjectHax LLC
+
+name: release
+
+# Push a tag like `v0.1.0` to build every package and attach them to a GitHub
+# Release. It can also run manually (workflow_dispatch) to build the packages
+# as artifacts without cutting a release.
+#
+# Outputs:
+#   Linux   .deb (Ubuntu 24.04 Qt), .rpm (Fedora 42 Qt), AppImage and Flatpak
+#           (bundled Qt 6.10), each for x86_64 and aarch64
+#   macOS   one universal .app (arm64 + x86_64) in a .dmg and a .zip
+#   Windows a per-user Inno Setup installer and a portable .zip, x86_64 and arm64
+#
+# Signing:
+#   macOS   signed + notarized in-job by scripts/sign-macos.sh when the MACOS_*
+#           secrets are set; ad-hoc signed otherwise.
+#   Windows signed in-job with Azure Trusted Signing when the repository
+#           variables AZURE_CLIENT_ID and AZURE_TENANT_ID are set. The job trades
+#           its GitHub OIDC token for an Azure token, so no secret is stored: give
+#           the app registration a federated credential for this repository's
+#           `release` environment and the "Trusted Signing Certificate Profile
+#           Signer" role. TS_ENDPOINT / TS_ACCOUNT / TS_PROFILE variables override
+#           the defaults in scripts/sign-windows.sh. cove.exe is signed before it
+#           is packed, and ISCC signs the installer and its uninstaller. Without
+#           the variables the build is unsigned, and
+#           `scripts/sign-windows.sh --release <tag>` can sign the release assets
+#           afterwards.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: "6.10.*"
+  QTKEYCHAIN_VERSION: "0.14.3"
+  QTKEYCHAIN_SHA256: "a22c708f351431d8736a0ac5c562414f2b7bb919a6292cbca1ff7ac0849cb0a7"
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # Gate releases on secret scanning before building packages.
+  # ----------------------------------------------------------------------------
+  betterleaks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install betterleaks (pinned, checksummed)
+        env:
+          BETTERLEAKS_VERSION: "1.8.0"
+          BETTERLEAKS_SHA256: "bc7fc7da4044f4c30c5b5c4cf3354e07e8ca09e135b9da9ef1f767d1de4daa01"
+        run: |
+          set -euo pipefail
+          curl -sSfL -o betterleaks.tar.gz \
+            "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${BETTERLEAKS_SHA256}  betterleaks.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf betterleaks.tar.gz -C "$HOME/.local/bin" betterleaks
+          rm betterleaks.tar.gz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Secret scan (betterleaks, full history)
+        run: betterleaks git --config .betterleaks.toml --redact --no-banner --exit-code 1 -v .
+
+  # ----------------------------------------------------------------------------
+  # .deb built against Ubuntu 24.04's Qt and native libraries, then smoke-tested
+  # by installing into a clean ubuntu:24.04 container and rendering the window.
+  # ----------------------------------------------------------------------------
+  linux-deb:
+    needs: betterleaks
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build pkg-config dpkg-dev file \
+            qt6-base-dev qt6-base-dev-tools qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools \
+            libqt6svg6 libgl-dev \
+            libcurl4-openssl-dev libssh2-1-dev libneon27-dev \
+            qtkeychain-qt6-dev nlohmann-json3-dev \
+            libssl-dev libsecret-1-dev libwayland-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF \
+            -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build
+      - name: Package .deb
+        run: |
+          set -eux
+          (cd build && cpack -G DEB)
+          mkdir -p dist
+          cp build/*.deb dist/
+          ls -l dist
+      - name: Smoke-test the .deb on a clean Ubuntu 24.04
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -e DEBIAN_FRONTEND=noninteractive ubuntu:24.04 bash -euxc '
+            apt-get update
+            apt-get install -y /dist/*.deb
+            export QT_QPA_PLATFORM=offscreen
+            cove --version
+            cove --config-dir /tmp/cfg --grab /tmp/cove.png
+            test -s /tmp/cove.png'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cove-linux-deb-${{ matrix.arch }}
+          if-no-files-found: error
+          path: dist/*.deb
+
+  # ----------------------------------------------------------------------------
+  # .rpm built inside Fedora 42 (native Fedora/RHEL sonames for libcurl, neon,
+  # libssh2, qtkeychain-qt6, and Qt 6), then smoke-tested in a clean container.
+  # ----------------------------------------------------------------------------
+  linux-rpm:
+    needs: betterleaks
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and package .rpm in Fedora 42
+        run: |
+          mkdir -p dist
+          docker run --rm -v "$PWD:/src" -w /src fedora:42 bash -euxc '
+            dnf install -y \
+              gcc-c++ cmake ninja-build pkgconf-pkg-config rpm-build file \
+              qt6-qtbase-devel qt6-qttools-devel qt6-linguist qt6-qtsvg-devel \
+              libcurl-devel libssh2-devel neon-devel \
+              qtkeychain-qt6-devel json-devel \
+              openssl-devel libsecret-devel wayland-devel
+            cmake -S /src -B /tmp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF \
+              -DCMAKE_INSTALL_PREFIX=/usr
+            cmake --build /tmp/build
+            (cd /tmp/build && cpack -G RPM)
+            cp /tmp/build/*.rpm /src/dist/
+            ls -l /src/dist'
+      - name: Smoke-test the .rpm on a clean Fedora 42
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:42 bash -euxc '
+            dnf install -y /dist/*.rpm
+            export QT_QPA_PLATFORM=offscreen
+            cove --version
+            cove --config-dir /tmp/cfg --grab /tmp/cove.png
+            test -s /tmp/cove.png'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cove-linux-rpm-${{ matrix.arch }}
+          if-no-files-found: error
+          path: dist/*.rpm
+
+  # ----------------------------------------------------------------------------
+  # AppImage with a bundled current Qt. GitHub runners lack FUSE, so the
+  # AppImage tools self-extract.
+  # ----------------------------------------------------------------------------
+  appimage:
+    needs: betterleaks
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            qt_host: linux
+            qt_arch: linux_gcc_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            qt_host: linux_arm64
+            qt_arch: linux_gcc_arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build pkg-config file \
+            libgl-dev libegl1 libfontconfig1 \
+            libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xkb1 \
+            libwayland-client0 libwayland-cursor0 libwayland-egl1 libwayland-dev \
+            libcurl4-openssl-dev libssh2-1-dev libneon27-dev \
+            nlohmann-json3-dev libssl-dev libsecret-1-dev
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: ${{ matrix.qt_host }}
+          arch: ${{ matrix.qt_arch }}
+          cache: true
+      - name: Build QtKeychain against current Qt
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/qtkeychain.tar.gz" \
+            "https://github.com/frankosterfeld/qtkeychain/archive/refs/tags/${QTKEYCHAIN_VERSION}.tar.gz"
+          echo "${QTKEYCHAIN_SHA256}  $RUNNER_TEMP/qtkeychain.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/qtkeychain-src"
+          tar -xzf "$RUNNER_TEMP/qtkeychain.tar.gz" -C "$RUNNER_TEMP/qtkeychain-src" --strip-components=1
+          cmake -S "$RUNNER_TEMP/qtkeychain-src" -B "$RUNNER_TEMP/qtkeychain-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/qtkeychain-install" \
+            -DBUILD_WITH_QT6=ON \
+            -DBUILD_TRANSLATIONS=OFF
+          cmake --build "$RUNNER_TEMP/qtkeychain-build"
+          cmake --install "$RUNNER_TEMP/qtkeychain-build"
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$RUNNER_TEMP/qtkeychain-install" \
+            -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build
+          DESTDIR="$PWD/AppDir" cmake --install build
+      - name: Build AppImage
+        run: |
+          set -eux
+          arch="${{ matrix.arch }}"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          base=https://github.com/linuxdeploy
+          wget -q "$base/linuxdeploy/releases/download/continuous/linuxdeploy-${arch}.AppImage"
+          wget -q "$base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${arch}.AppImage"
+          chmod +x linuxdeploy-*.AppImage
+          export QMAKE="$QT_ROOT_DIR/bin/qmake"
+          export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib:$RUNNER_TEMP/qtkeychain-install/lib"
+          # Qt 6.10 merged the Wayland platform plugins into libqwayland.so; older
+          # Qts ship libqwayland-egl.so + libqwayland-generic.so. Take whichever exist.
+          EXTRA_PLATFORM_PLUGINS="$(cd "$QT_ROOT_DIR/plugins/platforms" && ls libqwayland*.so | paste -sd ';')"
+          export EXTRA_PLATFORM_PLUGINS
+          # Cove does not use QtSql; remove unused SQL drivers whose client libs
+          # (e.g. libmimerapi.so) are not installed on the runner.
+          rm -rf "$QT_ROOT_DIR/plugins/sqldrivers"
+          "./linuxdeploy-${arch}.AppImage" --appdir AppDir --plugin qt --output appimage
+          mv Cove*-"${arch}".AppImage "cove-linux-${arch}.AppImage" 2>/dev/null \
+            || mv [Cc]ove*.AppImage "cove-linux-${arch}.AppImage"
+      # A missing plugin doesn't fail linuxdeploy; it fails the user at runtime
+      # (no TLS, blurry XWayland, missing SVG icons, ...).
+      - name: Check the bundled plugins
+        run: |
+          set -eu
+          missing=0
+          for p in platforms/libqxcb.so 'platforms/libqwayland*.so' \
+                   tls/libqopensslbackend.so \
+                   iconengines/libqsvgicon.so imageformats/libqsvg.so; do
+            # shellcheck disable=SC2086 # $p may be a glob
+            if ls AppDir/usr/plugins/$p >/dev/null 2>&1; then echo "  ok       $p"; else echo "  MISSING  $p"; missing=1; fi
+          done
+          if [ -d "AppDir/usr/plugins/wayland-shell-integration" ]; then
+            echo "  ok       plugins/wayland-shell-integration"
+          else
+            echo "  MISSING  plugins/wayland-shell-integration"
+            missing=1
+          fi
+          [ "$missing" -eq 0 ] || { echo "::error::the AppImage is missing runtime pieces"; exit 1; }
+      - name: Smoke-test the AppImage
+        run: |
+          set -eux
+          export APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=offscreen
+          "./cove-linux-${{ matrix.arch }}.AppImage" --version
+          "./cove-linux-${{ matrix.arch }}.AppImage" --config-dir /tmp/cfg --grab /tmp/cove.png
+          test -s /tmp/cove.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cove-linux-appimage-${{ matrix.arch }}
+          if-no-files-found: error
+          path: cove-linux-${{ matrix.arch }}.AppImage
+
+  # ----------------------------------------------------------------------------
+  # Flatpak bundle on the KDE runtime. The image tag must match the manifest's
+  # runtime-version.
+  # ----------------------------------------------------------------------------
+  flatpak:
+    needs: betterleaks
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: cove-linux-${{ matrix.arch }}.flatpak
+          manifest-path: packaging/flatpak/com.projecthax.Cove.yml
+          arch: ${{ matrix.arch }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ github.sha }}
+          upload-artifact: false
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cove-linux-flatpak-${{ matrix.arch }}
+          if-no-files-found: error
+          path: cove-linux-${{ matrix.arch }}.flatpak
+
+  # ----------------------------------------------------------------------------
+  # macOS: one universal binary (arm64 + x86_64), deployed with macdeployqt,
+  # then signed/notarized and packed by scripts/sign-macos.sh.
+  # ----------------------------------------------------------------------------
+  macos:
+    needs: betterleaks
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ensure Ninja
+        run: command -v ninja || brew install ninja
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+      - name: Cache universal macOS dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/macos-deps
+          key: macos-deps-v1-${{ env.QT_VERSION }}-${{ hashFiles('scripts/build-macos-deps.sh') }}
+      - name: Build universal macOS dependencies
+        run: scripts/build-macos-deps.sh "$RUNNER_TEMP/macos-deps"
+      - name: Build (universal)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$RUNNER_TEMP/macos-deps" \
+            -DOPENSSL_ROOT_DIR="$RUNNER_TEMP/macos-deps"
+          cmake --build build
+      - name: Deploy Qt into the bundle
+        run: |
+          set -eux
+          app=build/cove.app
+          rm -rf "$QT_ROOT_DIR/plugins/sqldrivers"
+          macdeployqt "$app" -verbose=1
+          lipo -info "$app/Contents/MacOS/cove"
+          rm -rf Cove.app && ditto "$app" Cove.app
+      - name: Sign, notarize + package
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: scripts/sign-macos.sh Cove.app cove-macos-universal
+      - name: Smoke-test the bundle
+        run: |
+          QT_QPA_PLATFORM=offscreen Cove.app/Contents/MacOS/cove --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cove-macos-universal
+          if-no-files-found: error
+          path: |
+            cove-macos-universal.dmg
+            cove-macos-universal.zip
+
+  # ----------------------------------------------------------------------------
+  # Windows x64 and native arm64: windeployqt, optional Trusted Signing, a
+  # portable .zip and a per-user Inno Setup installer.
+  # ----------------------------------------------------------------------------
+  windows:
+    needs: betterleaks
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            arch: x86_64
+            msvc: amd64
+            qt_host: windows
+            qt_arch: win64_msvc2022_64
+            triplet: x64-windows
+          - runner: windows-11-arm
+            arch: arm64
+            msvc: arm64
+            qt_host: windows_arm64
+            qt_arch: win64_msvc2022_arm64
+            triplet: arm64-windows
+    runs-on: ${{ matrix.runner }}
+    # The OIDC subject Azure trusts for signing (tag pushes and manual runs alike).
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SIGN: ${{ vars.AZURE_CLIENT_ID != '' }}
+      TS_ENDPOINT: ${{ vars.TS_ENDPOINT }}
+      TS_ACCOUNT: ${{ vars.TS_ACCOUNT }}
+      TS_PROFILE: ${{ vars.TS_PROFILE }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Ensure Ninja
+        shell: pwsh
+        run: if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y }
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: ${{ matrix.qt_host }}
+          arch: ${{ matrix.qt_arch }}
+          cache: true
+      - name: Resolve vcpkg
+        shell: pwsh
+        run: |
+          $root = if ($env:VCPKG_INSTALLATION_ROOT -and (Test-Path "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe")) {
+            $env:VCPKG_INSTALLATION_ROOT
+          } elseif (Test-Path "C:\vcpkg\vcpkg.exe") {
+            "C:\vcpkg"
+          } else {
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git C:\vcpkg
+            & C:\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+            "C:\vcpkg"
+          }
+          "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_ROOT }}\installed\${{ matrix.triplet }}
+          key: vcpkg-${{ matrix.triplet }}-curl-libssh2-openssl-json-v1
+      - name: Install vcpkg dependencies
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_ROOT\vcpkg.exe" install curl libssh2 openssl nlohmann-json --triplet ${{ matrix.triplet }}
+      - name: Cache QtKeychain
+        id: cache-qtkeychain
+        uses: actions/cache@v4
+        with:
+          path: C:\qtkeychain-install
+          key: qtkeychain-win-${{ matrix.triplet }}-${{ env.QTKEYCHAIN_VERSION }}-qt-${{ env.QT_VERSION }}
+      - name: Build QtKeychain from source
+        if: steps.cache-qtkeychain.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tar = "$env:RUNNER_TEMP\qtkeychain.tar.gz"
+          Invoke-WebRequest -Uri "https://github.com/frankosterfeld/qtkeychain/archive/refs/tags/$env:QTKEYCHAIN_VERSION.tar.gz" -OutFile $tar
+          $hash = (Get-FileHash $tar -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:QTKEYCHAIN_SHA256) { throw "QtKeychain SHA256 mismatch: $hash" }
+          New-Item -ItemType Directory -Force -Path C:\qtkeychain-src | Out-Null
+          tar -xzf $tar -C C:\qtkeychain-src --strip-components=1
+          cmake -S C:\qtkeychain-src -B C:\qtkeychain-build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DCMAKE_INSTALL_PREFIX=C:\qtkeychain-install `
+            -DBUILD_WITH_QT6=ON `
+            -DBUILD_TRANSLATIONS=OFF
+          cmake --build C:\qtkeychain-build
+          cmake --install C:\qtkeychain-build
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;C:/qtkeychain-install"
+          cmake --build build
+          cmake --install build --prefix dist
+      - name: Deploy Qt and native runtime DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Temporarily remove unused SQL drivers and let windeployqt collect Qt libs/plugins.
+          if (Test-Path "$env:QT_ROOT_DIR\plugins\sqldrivers") {
+            Remove-Item -Recurse -Force "$env:QT_ROOT_DIR\plugins\sqldrivers"
+          }
+          # windeployqt treats any DLL starting with "qt6" as an internal Qt module;
+          # temporarily copy qt6keychain.dll into Qt's bin dir so windeployqt resolves it.
+          $kcDll = "C:\qtkeychain-install\bin\qt6keychain.dll"
+          if (Test-Path $kcDll) {
+            Copy-Item $kcDll "$env:QT_ROOT_DIR\bin\qt6keychain.dll" -Force
+          }
+          try {
+            windeployqt --release --no-compiler-runtime --no-opengl-sw dist/cove.exe
+          } finally {
+            Remove-Item "$env:QT_ROOT_DIR\bin\qt6keychain.dll" -ErrorAction SilentlyContinue
+          }
+          # Copy third-party native DLLs (libcurl, libssh2, OpenSSL, zlib, qt6keychain).
+          Copy-Item "$env:VCPKG_ROOT\installed\${{ matrix.triplet }}\bin\*.dll" dist\ -Force
+          if (Test-Path $kcDll) {
+            Copy-Item $kcDll dist\ -Force
+          }
+      - name: Smoke-test deployed binary
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          & .\dist\cove.exe --version
+          & .\dist\cove.exe --config-dir "$env:RUNNER_TEMP\cfg" --grab "$env:RUNNER_TEMP\cove.png"
+          if (-not (Test-Path "$env:RUNNER_TEMP\cove.png") -or (Get-Item "$env:RUNNER_TEMP\cove.png").Length -eq 0) {
+            throw "Windows smoke-test failed to produce screenshot"
+          }
+      # jsign is Java; not every runner image ships a JRE (windows-11-arm).
+      - uses: actions/setup-java@v4
+        if: env.SIGN == 'true'
+        with:
+          distribution: temurin
+          java-version: "21"
+      # GitHub OIDC token -> Azure access token for Trusted Signing, with plain
+      # REST calls (no Azure CLI, which not every runner image has).
+      - name: Get a Trusted Signing token
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          $oidc = (Invoke-RestMethod -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" `
+                     -Headers @{ Authorization = "bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" }).value
+          $body = @{
+            client_id             = "${{ vars.AZURE_CLIENT_ID }}"
+            scope                 = "https://codesigning.azure.net/.default"
+            grant_type            = "client_credentials"
+            client_assertion_type = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+            client_assertion      = $oidc
+          }
+          $token = (Invoke-RestMethod -Method Post -Body $body `
+                      -Uri "https://login.microsoftonline.com/${{ vars.AZURE_TENANT_ID }}/oauth2/v2.0/token").access_token
+          if (-not $token) { throw "no access token from Azure" }
+          Write-Output "::add-mask::$token"
+          "TS_TOKEN=$token" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Sign cove.exe
+        if: env.SIGN == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "$TS_ENDPOINT" ] || unset TS_ENDPOINT
+          [ -n "$TS_ACCOUNT" ] || unset TS_ACCOUNT
+          [ -n "$TS_PROFILE" ] || unset TS_PROFILE
+          scripts/sign-windows.sh dist/cove.exe
+          echo "JSIGN_CMD=$(scripts/sign-windows.sh --jsign-command)" >> "$GITHUB_ENV"
+      - name: Package .zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/* -DestinationPath "cove-windows-${{ matrix.arch }}.zip"
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $ver = (Select-String -Path CMakeLists.txt -Pattern '^\s+VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
+          $root = (Get-Location).Path
+          $isccArgs = @("/DMyAppVersion=$ver", "/DMyArch=${{ matrix.arch }}",
+                        "/DSourceDir=$root\dist", "/DAssetDir=$root\resources\icons", "/O$root")
+          if ($env:JSIGN_CMD) {
+            # ISCC substitutes $f with the quoted path of each file it signs.
+            $isccArgs += "/DSignToolName=jsign"
+            $isccArgs += "/Sjsign=$($env:JSIGN_CMD.Trim()) `$f"
+          }
+          & $iscc @isccArgs "$root\packaging\windows\cove.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify signatures
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          foreach ($f in @("dist\cove.exe", "cove-windows-${{ matrix.arch }}-setup.exe")) {
+            $sig = Get-AuthenticodeSignature $f
+            Write-Host "$f : $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { throw "$f is not validly signed" }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cove-windows-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            cove-windows-${{ matrix.arch }}.zip
+            cove-windows-${{ matrix.arch }}-setup.exe
+
+  # ----------------------------------------------------------------------------
+  # Collect every package and attach them to the GitHub Release (tags only).
+  # ----------------------------------------------------------------------------
+  release:
+    needs: [betterleaks, linux-deb, linux-rpm, appimage, flatpak, macos, windows]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: cove-*
+          merge-multiple: true
+      # The release notes are this version's CHANGELOG.md section: GitHub's
+      # generated notes only list pull requests, and miss direct pushes.
+      - name: Take the release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v header="## [$version]" '
+            index($0, header) == 1 { found = 1; next }
+            found && /^## \[/      { exit }
+            found                  { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > RELEASE_NOTES.md
+          if [ -s RELEASE_NOTES.md ]; then
+            cat RELEASE_NOTES.md
+          else
+            echo "::warning::no '## [$version]' section in CHANGELOG.md"
+          fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: true

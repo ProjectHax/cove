@@ -1,0 +1,58 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource prefix="/">
+        <!-- Application icon at multiple sizes -->
+        <file alias="icons/cove.svg">../../resources/icons/cove.svg</file>
+        <file alias="icons/cove-16.png">../../resources/icons/cove-16.png</file>
+        <file alias="icons/cove-24.png">../../resources/icons/cove-24.png</file>
+        <file alias="icons/cove-32.png">../../resources/icons/cove-32.png</file>
+        <file alias="icons/cove-48.png">../../resources/icons/cove-48.png</file>
+        <file alias="icons/cove-64.png">../../resources/icons/cove-64.png</file>
+        <file alias="icons/cove-128.png">../../resources/icons/cove-128.png</file>
+        <file alias="icons/cove-256.png">../../resources/icons/cove-256.png</file>
+        <file alias="icons/cove-512.png">../../resources/icons/cove-512.png</file>
+        <!-- Theme UI indicator SVGs -->
+        <file alias="theme/check.svg">../../resources/theme/check.svg</file>
+        <file alias="theme/light/chevron-down.svg">../../resources/theme/light/chevron-down.svg</file>
+        <file alias="theme/light/chevron-up.svg">../../resources/theme/light/chevron-up.svg</file>
+        <file alias="theme/light/chevron-right.svg">../../resources/theme/light/chevron-right.svg</file>
+        <file alias="theme/light/close.svg">../../resources/theme/light/close.svg</file>
+        <file alias="theme/dark/chevron-down.svg">../../resources/theme/dark/chevron-down.svg</file>
+        <file alias="theme/dark/chevron-up.svg">../../resources/theme/dark/chevron-up.svg</file>
+        <file alias="theme/dark/chevron-right.svg">../../resources/theme/dark/chevron-right.svg</file>
+        <file alias="theme/dark/close.svg">../../resources/theme/dark/close.svg</file>
+        <!-- Toolbar and UI icons (SVG) -->
+        <file alias="icons/arrow-left.svg">../../resources/icons/arrow-left.svg</file>
+        <file alias="icons/arrow-right.svg">../../resources/icons/arrow-right.svg</file>
+        <file alias="icons/arrow-up.svg">../../resources/icons/arrow-up.svg</file>
+        <file alias="icons/chevron-up.svg">../../resources/icons/chevron-up.svg</file>
+        <file alias="icons/chevron-down.svg">../../resources/icons/chevron-down.svg</file>
+        <file alias="icons/chevron-right.svg">../../resources/icons/chevron-right.svg</file>
+        <file alias="icons/home.svg">../../resources/icons/home.svg</file>
+        <file alias="icons/refresh.svg">../../resources/icons/refresh.svg</file>
+        <file alias="icons/folder-new.svg">../../resources/icons/folder-new.svg</file>
+        <file alias="icons/trash.svg">../../resources/icons/trash.svg</file>
+        <file alias="icons/connect.svg">../../resources/icons/connect.svg</file>
+        <file alias="icons/disconnect.svg">../../resources/icons/disconnect.svg</file>
+        <file alias="icons/play.svg">../../resources/icons/play.svg</file>
+        <file alias="icons/pause.svg">../../resources/icons/pause.svg</file>
+        <file alias="icons/stop.svg">../../resources/icons/stop.svg</file>
+        <file alias="icons/clear.svg">../../resources/icons/clear.svg</file>
+        <file alias="icons/bookmark.svg">../../resources/icons/bookmark.svg</file>
+        <file alias="icons/folder.svg">../../resources/icons/folder.svg</file>
+        <file alias="icons/folder-outline.svg">../../resources/icons/folder-outline.svg</file>
+        <file alias="icons/file.svg">../../resources/icons/file.svg</file>
+        <file alias="icons/link.svg">../../resources/icons/link.svg</file>
+        <file alias="icons/upload.svg">../../resources/icons/upload.svg</file>
+        <file alias="icons/download.svg">../../resources/icons/download.svg</file>
+        <file alias="icons/server.svg">../../resources/icons/server.svg</file>
+        <file alias="icons/sidebar.svg">../../resources/icons/sidebar.svg</file>
+        <file alias="icons/split-pane.svg">../../resources/icons/split-pane.svg</file>
+        <file alias="icons/search.svg">../../resources/icons/search.svg</file>
+        <file alias="icons/menu.svg">../../resources/icons/menu.svg</file>
+        <file alias="icons/settings.svg">../../resources/icons/settings.svg</file>
+        <file alias="icons/plus.svg">../../resources/icons/plus.svg</file>
+        <file alias="icons/close.svg">../../resources/icons/close.svg</file>
+        <file alias="icons/edit.svg">../../resources/icons/edit.svg</file>
+    </qresource>
+</RCC>
