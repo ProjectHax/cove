@@ -125,7 +125,7 @@ single folder instead.
 You need:
 
 - **CMake 3.25+** and a **C++20** compiler (GCC, Clang, or MSVC)
-- **Qt 6.4+** (`Core`, `Widgets`, `Network`, `Concurrent`, `DBus` on Linux, `Test` for unit tests, and `LinguistTools`)
+- **Qt 6.4+** (`Core`, `Widgets`, `Network`, `Concurrent`, `Svg`, `DBus` on Linux, `Test` for unit tests, and `LinguistTools`)
 - **libcurl**, **libssh2**, **OpenSSL**, **QtKeychain (Qt 6)**, **nlohmann/json**, and optionally **libneon** (WebDAV) and **wayland-client** (Linux SSD detection)
 
 ```sh
@@ -144,7 +144,7 @@ Use `cmake --preset release` for an optimized build without tests, or open
 
 ```sh
 sudo apt-get install -y g++ cmake ninja-build pkg-config \
-  qt6-base-dev qt6-tools-dev qt6-l10n-tools libqt6svg6 qt6-qpa-plugins libgl-dev \
+  qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-l10n-tools libqt6svg6 qt6-qpa-plugins libgl-dev \
   libcurl4-openssl-dev libssh2-1-dev libneon27-dev \
   qtkeychain-qt6-dev nlohmann-json3-dev \
   libssl-dev libsecret-1-dev libwayland-dev
