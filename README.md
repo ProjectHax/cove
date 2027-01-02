@@ -212,9 +212,20 @@ dependency lists and build steps used in CI.
 # Unit tests (run offscreen on headless systems)
 QT_QPA_PLATFORM=offscreen ctest --preset dev
 
-# Secret scanning across full git history
-betterleaks git --config .betterleaks.toml --redact --no-banner .
+# Secret scanning: full git history plus the working tree
+scripts/secret-scan.sh
+
+# Block commits that would add a secret (once per clone)
+scripts/install-git-hooks.sh
 ```
+
+Secret scanning uses [betterleaks](https://github.com/betterleaks/betterleaks)
+with the rules in `.betterleaks.toml`, the same configuration CI and release
+builds enforce. `scripts/secret-scan.sh` also takes `staged`, `tree`, or
+`history` to scan just one of those. The pre-commit hook scans only what is
+staged, so it adds well under a second to a commit; if betterleaks is not
+installed it warns and lets the commit through. Findings are always redacted
+in the output.
 
 ## Translations
 

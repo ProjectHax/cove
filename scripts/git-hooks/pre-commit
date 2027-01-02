@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 ProjectHax LLC
+#
+# Blocks commits that would add a secret, by scanning the staged changes with
+# betterleaks. Enable once per clone with scripts/install-git-hooks.sh.
+# Bypass for a single commit with `git commit --no-verify`.
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+SECRET_SCAN_OPTIONAL=1 exec "$repo_root/scripts/secret-scan.sh" staged
