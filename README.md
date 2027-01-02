@@ -60,12 +60,17 @@ settings, bookmarks, files, or keychain.
   - Clickable breadcrumb path bars with inline editing, live filename
     filtering, hidden-file toggle (`Ctrl+H`), and drag-and-drop uploads and
     downloads.
+  - Picks up where you left off: the last local folder, the last folder on each
+    server, and your open bookmark tabs are saved as you go and restored on the
+    next launch.
   - **Quick-Connect hub**: paste a URL (`sftp://`, `scp://`, `ftp://`,
     `ftps://`, `s3://`, `webdav://`, `webdavs://`) or click a saved server
     card to connect immediately.
 - **Bookmarks & migration**
   - Organize connections into collapsible folders with protocol badges, live
     active-session indicators, and instant search.
+  - Bookmark folders on your own computer too: star the current local folder
+    (`Ctrl+Shift+D`) and jump the local pane back to it from the sidebar.
   - Import and export JSON bookmark bundles, or import directly from
     FileZilla (`sitemanager.xml`).
 - **Transfer queue**
@@ -101,7 +106,7 @@ Download a release package from [Releases](https://github.com/ProjectHax/cove/re
 
 ```sh
 cove --connect sftp://user@host:22/var/www   # Connect to a URL on startup
-cove --bookmark "Web Cluster 01"             # Open a saved bookmark
+cove --bookmark "Web Cluster 01"             # Open a saved bookmark (server or local folder)
 cove --config-dir /path/to/profile           # Keep config, bookmarks, and cache in one folder
 cove --theme dark                            # Override theme (system, light, dark)
 cove --titlebar system                       # Override title bar mode (auto, integrated, system)

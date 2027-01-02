@@ -25,6 +25,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -43,6 +44,19 @@
 
 namespace cove {
 
+namespace {
+
+// Password-authenticated bookmarks that neither store nor carry a password
+// can only connect after asking the user for it.
+bool needsPasswordPrompt(const Bookmark& bookmark) {
+    return bookmark.protocol() != Protocol::S3 &&
+           bookmark.authMethod() == AuthMethod::Password &&
+           !bookmark.savePassword() &&
+           bookmark.password().isEmpty();
+}
+
+} // namespace
+
 MainWindow::MainWindow(std::optional<TitleBarMode> titleBarOverride, QWidget* parent)
     : QMainWindow(parent)
     , titleBarOverride_(titleBarOverride)
@@ -51,6 +65,11 @@ MainWindow::MainWindow(std::optional<TitleBarMode> titleBarOverride, QWidget* pa
     setMinimumSize(960, 660);
     resize(1340, 840);
     setAcceptDrops(true);
+
+    sessionSaveTimer_ = new QTimer(this);
+    sessionSaveTimer_->setSingleShot(true);
+    sessionSaveTimer_->setInterval(500);
+    connect(sessionSaveTimer_, &QTimer::timeout, this, &MainWindow::saveSessionState);
 
     setupActions();
     setupUi();
@@ -131,6 +150,14 @@ void MainWindow::setupActions() {
     newBookmarkAct_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
     connect(newBookmarkAct_, &QAction::triggered, this, &MainWindow::onNewBookmark);
 
+    bookmarkLocalFolderAct_ = new QAction(icons::themed(QStringLiteral("folder-outline")),
+                                          tr("Bookmark Current Local Folder"), this);
+    bookmarkLocalFolderAct_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
+    connect(bookmarkLocalFolderAct_, &QAction::triggered, this, [this]() {
+        if (localPane_)
+            onBookmarkLocalFolder(localPane_->currentPath());
+    });
+
     showHiddenAct_ = new QAction(tr("Show Hidden Files"), this);
     showHiddenAct_->setCheckable(true);
     showHiddenAct_->setChecked(Config::instance().showHiddenFiles());
@@ -159,6 +186,7 @@ void MainWindow::setupActions() {
     addActions({
         toggleSidebarAct_, connectAct_, newTabAct_, closeTabAct_, disconnectAct_,
         toggleLocalPaneAct_, toggleTransfersAct_, refreshAct_, newBookmarkAct_,
+        bookmarkLocalFolderAct_,
         showHiddenAct_, settingsAct_, aboutAct_, quitAct_
     });
 
@@ -169,6 +197,7 @@ void MainWindow::setupActions() {
     appMenu_->addAction(disconnectAct_);
     appMenu_->addSeparator();
     appMenu_->addAction(newBookmarkAct_);
+    appMenu_->addAction(bookmarkLocalFolderAct_);
     appMenu_->addAction(icons::themed(QStringLiteral("edit")),
                         tr("Edit Selected Bookmark…"), this, &MainWindow::onEditBookmark);
     appMenu_->addAction(icons::themed(QStringLiteral("download")),
@@ -385,7 +414,10 @@ void MainWindow::setupConnections() {
     // Local pane events
     connect(localPane_, &FileBrowserPane::pathChanged, this, [this](const QString& path) {
         statusBar_->showMessage(tr("Local: %1").arg(path), 3000);
+        scheduleSessionSave();
     });
+    connect(localPane_, &FileBrowserPane::bookmarkFolderRequested,
+            this, &MainWindow::onBookmarkLocalFolder);
 
     connect(localPane_, &FileBrowserPane::downloadItemsRequested,
             this, [this](const QList<FileItem>& items, const QString& localDir) {
@@ -422,10 +454,14 @@ void MainWindow::setupConnections() {
 
     // Remote multi-tab events
     connect(remoteTabs_, &RemoteSessionTabs::activeSessionChanged,
-            this, [this](const ConnectionId&) { updateConnectionUi(); });
+            this, [this](const ConnectionId&) {
+                updateConnectionUi();
+                scheduleSessionSave();
+            });
 
     connect(remoteTabs_, &RemoteSessionTabs::pathChanged, this, [this](const QString& path) {
         statusBar_->showMessage(tr("Remote: %1").arg(path), 3000);
+        scheduleSessionSave();
     });
 
     connect(remoteTabs_, &RemoteSessionTabs::statusMessage, this, [this](const QString& msg) {
@@ -499,6 +535,7 @@ void MainWindow::setupConnections() {
                 if (auto conn = ConnectionManager::instance().getConnection(id))
                     statusBar_->showMessage(tr("Connected to %1").arg(conn->displayName()), 4000);
                 updateConnectionUi();
+                scheduleSessionSave();
             });
 
     connect(&ConnectionManager::instance(), &ConnectionManager::connectionClosed,
@@ -506,6 +543,7 @@ void MainWindow::setupConnections() {
                 remoteTabs_->closeSession(id);
                 statusBar_->showMessage(tr("Disconnected"), 3000);
                 updateConnectionUi();
+                scheduleSessionSave();
             });
 
     // Theme changes
@@ -624,13 +662,29 @@ void MainWindow::loadSettings() {
     localPane_->setShowHidden(hidden);
     remoteTabs_->setShowHidden(hidden);
 
+    // Restoring the saved folder is not a change worth writing back.
+    sessionSaveTimer_->stop();
+
     // Apply transfer limits from config
     TransferManager::instance().setMaxConcurrentTransfers(config.maxConcurrentTransfers());
     TransferManager::instance().setBandwidthLimit(
         config.bandwidthLimitEnabled() ? config.bandwidthLimit() : 0);
 }
 
+void MainWindow::scheduleSessionSave() {
+    if (sessionFinalized_ || !sessionSaveTimer_)
+        return;
+    sessionSaveTimer_->start();
+}
+
 void MainWindow::saveSessionState() {
+    // Once the window has closed, tabs are being torn down; a later save would
+    // record an empty tab list. A restore in progress only has some tabs open.
+    if (sessionFinalized_ || restoringSession_)
+        return;
+    if (sessionSaveTimer_)
+        sessionSaveTimer_->stop();
+
     SessionStore& store = SessionStore::instance();
     if (localPane_) {
         store.setLocalPath(localPane_->currentPath());
@@ -667,6 +721,10 @@ void MainWindow::restoreLastSession() {
     const int activeIdx = SessionStore::instance().activeTabIndex();
     QPointer<MainWindow> self(this);
 
+    // Hold off autosaves until every saved tab has had its chance to reopen,
+    // so a half-restored tab list never replaces the saved one.
+    restoringSession_ = true;
+
     QTimer::singleShot(100, this, [self, tabs, activeIdx]() {
         if (!self)
             return;
@@ -681,13 +739,9 @@ void MainWindow::restoreLastSession() {
                 continue;
 
             const Bookmark& bm = *bmOpt;
-            // Skip bookmarks that would block startup with an interactive password dialog.
-            if (bm.protocol() != Protocol::S3 &&
-                bm.authMethod() == AuthMethod::Password &&
-                !bm.savePassword() &&
-                bm.password().isEmpty()) {
+            if (bm.isLocalFolder())
                 continue;
-            }
+            // S3 bookmarks without a stored secret key have nothing to prompt for here.
             if (bm.protocol() == Protocol::S3 &&
                 !bm.savePassword() &&
                 bm.s3SecretKey().isEmpty()) {
@@ -698,8 +752,19 @@ void MainWindow::restoreLastSession() {
                 ? tab.remotePath
                 : SessionStore::instance().lastRemotePath(bm.id(), SessionStore::endpointKey(bm));
 
+            // A tab whose bookmark does not store its password is reopened by
+            // asking for it; cancelling simply leaves that tab closed.
+            QString password;
+            if (needsPasswordPrompt(bm)) {
+                const bool accepted = self->promptForBookmarkPassword(bm, password);
+                if (!self)
+                    return;
+                if (!accepted)
+                    continue;
+            }
+
             auto res = ConnectionManager::instance().connectBookmark(
-                bm, QString(), targetPath, restoreTimeout);
+                bm, password, targetPath, restoreTimeout);
             if (res) {
                 openedIds.append(res.value());
             } else {
@@ -718,12 +783,13 @@ void MainWindow::restoreLastSession() {
             self->statusBar_->showMessage(
                 tr("Could not reconnect %n saved session(s).", nullptr, failedCount), 5000);
         }
+
+        self->restoringSession_ = false;
+        self->scheduleSessionSave();
     });
 }
 
 void MainWindow::saveSettings() {
-    saveSessionState();
-
     Config& config = Config::instance();
     if (!config.saveWindowState())
         return;
@@ -739,6 +805,10 @@ void MainWindow::saveSettings() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    // Capture the session while the tabs are still open, then freeze it so the
+    // disconnects below (and the destructor) cannot overwrite it.
+    saveSessionState();
+    sessionFinalized_ = true;
     saveSettings();
     TransferManager::instance().cancelAll();
     ConnectionManager::instance().disconnectAll();
@@ -989,22 +1059,71 @@ void MainWindow::onBookmarkActivated(const QModelIndex& index) {
         onBookmarkConnect(*bookmark);
 }
 
+void MainWindow::onBookmarkLocalFolder(const QString& path) {
+    const QString folder = Bookmark::normalizeLocalPath(path);
+    if (folder.isEmpty() || !QDir(folder).exists()) {
+        statusBar_->showMessage(tr("That folder no longer exists, so it was not bookmarked."), 4000);
+        return;
+    }
+
+    BookmarkManager& manager = BookmarkManager::instance();
+    if (const auto existing = manager.findLocalFolder(folder)) {
+        bookmarkSidebar_->selectBookmark(existing->id());
+        statusBar_->showMessage(tr("\"%1\" is already bookmarked.").arg(existing->displayName()), 4000);
+        return;
+    }
+
+    const Bookmark bookmark = Bookmark::localFolder(folder);
+    const auto result = manager.addBookmark(bookmark);
+    if (!result) {
+        Dialogs::warning(this, tr("Bookmark Error"), result.error().message);
+        return;
+    }
+
+    bookmarkSidebar_->selectBookmark(bookmark.id());
+    statusBar_->showMessage(tr("Bookmarked local folder \"%1\".").arg(bookmark.displayName()), 4000);
+}
+
+void MainWindow::openLocalFolderBookmark(const Bookmark& bookmark) {
+    const QString folder = bookmark.localPath();
+    if (folder.isEmpty() || !QDir(folder).exists()) {
+        Dialogs::warning(this, tr("Folder Not Found"),
+                         tr("The bookmarked folder \"%1\" does not exist or is not available right now.")
+                             .arg(QDir::toNativeSeparators(folder)));
+        return;
+    }
+
+    BookmarkManager::instance().updateLastUsed(bookmark.id());
+    if (!toggleLocalPaneAct_->isChecked())
+        toggleLocalPaneAct_->setChecked(true);
+    localPane_->setCurrentPath(folder);
+}
+
+bool MainWindow::promptForBookmarkPassword(const Bookmark& bookmark, QString& password) {
+    bool ok = false;
+    const QString prompt = bookmark.username().isEmpty()
+        ? tr("Password for %1:").arg(bookmark.host())
+        : tr("Password for %1@%2:").arg(bookmark.username(), bookmark.host());
+    // Name the bookmark in the title so a prompt that appears at launch is
+    // recognisable without having clicked anything.
+    const QString title = bookmark.name().trimmed().isEmpty()
+        ? tr("Authentication Required")
+        : tr("Authentication Required — %1").arg(bookmark.name().trimmed());
+    password = Dialogs::getPassword(this, title, prompt, &ok);
+    return ok;
+}
+
 void MainWindow::onBookmarkConnect(const Bookmark& bookmark) {
+    if (bookmark.isLocalFolder()) {
+        openLocalFolderBookmark(bookmark);
+        return;
+    }
+
     BookmarkManager::instance().updateLastUsed(bookmark.id());
 
     QString password;
-    if (bookmark.protocol() != Protocol::S3 &&
-        bookmark.authMethod() == AuthMethod::Password &&
-        !bookmark.savePassword() &&
-        bookmark.password().isEmpty()) {
-        bool ok = false;
-        const QString prompt = bookmark.username().isEmpty()
-            ? tr("Password for %1:").arg(bookmark.host())
-            : tr("Password for %1@%2:").arg(bookmark.username(), bookmark.host());
-        password = Dialogs::getPassword(this, tr("Authentication Required"), prompt, &ok);
-        if (!ok)
-            return;
-    }
+    if (needsPasswordPrompt(bookmark) && !promptForBookmarkPassword(bookmark, password))
+        return;
 
     QString rememberedPath;
     if (Config::instance().restoreLastSession()) {

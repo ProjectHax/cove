@@ -65,6 +65,8 @@ Q_SIGNALS:
     void downloadSelectedRequested(const QList<FileItem>& items);
     void disconnectRequested();
     void statusMessage(const QString& message);
+    // Local pane only: the user asked to bookmark this folder on this computer.
+    void bookmarkFolderRequested(const QString& localPath);
 
 protected:
     void keyPressEvent(QKeyEvent* event) override;
@@ -107,6 +109,7 @@ private:
     QToolButton* homeBtn_ = nullptr;
     QToolButton* refreshBtn_ = nullptr;
     QToolButton* newFolderBtn_ = nullptr;
+    QToolButton* bookmarkBtn_ = nullptr;
     QToolButton* disconnectBtn_ = nullptr;
 
     BreadcrumbBar* breadcrumbBar_ = nullptr;

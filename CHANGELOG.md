@@ -5,6 +5,28 @@ All notable changes to Cove are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Added
+- **Local folder bookmarks.** Bookmark any folder on this computer and jump the
+  local pane back to it from the bookmark sidebar. Add one with the new star
+  button in the local pane header, `Ctrl+Shift+D`, the local pane's right-click
+  menu (for the current folder or a selected folder), or the new **Local
+  Folder** page in the bookmark dialog. Local bookmarks can be renamed, filed
+  into bookmark folders, filtered, imported and exported like server bookmarks,
+  and opened from the command line with `--bookmark <name>`.
+
+### Changed
+- The last local folder, last remote folders, and open bookmark tabs are now
+  saved shortly after every change instead of only when the window closes, so
+  the next launch picks up where you left off even after a crash or forced
+  quit.
+- Tabs whose bookmark does not store its password are now reopened at launch
+  too: Cove asks for the password (naming the bookmark) instead of silently
+  leaving the tab closed. Cancelling the prompt leaves that tab closed.
+
+### Fixed
+- Open bookmark tabs were never reopened on the next launch: the tab list was
+  overwritten with an empty one while the app shut down.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

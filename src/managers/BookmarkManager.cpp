@@ -2,6 +2,7 @@
 #include "CredentialManager.hpp"
 #include "core/config/Config.hpp"
 #include <QDebug>
+#include <QDir>
 #include <QFile>
 #include <QHash>
 #include <QJsonArray>
@@ -154,6 +155,22 @@ void BookmarkManager::syncSecretsToKeyring(Bookmark& bookmark) {
     }
 }
 
+void BookmarkManager::prepareSecretsForStorage(Bookmark& bookmark, bool mayHaveStoredSecrets) {
+    if (!bookmark.isLocalFolder()) {
+        syncSecretsToKeyring(bookmark);
+        return;
+    }
+
+    // Local folders have no credentials; only touch the keyring when the
+    // bookmark used to be a remote one that may have left secrets behind.
+    bookmark.setPassword({});
+    bookmark.setS3SecretKey({});
+    bookmark.setSavePassword(false);
+    if (mayHaveStoredSecrets) {
+        deleteSecretsFromKeyring(bookmark.id());
+    }
+}
+
 void BookmarkManager::deleteSecretsFromKeyring(const BookmarkId& id) {
     CredentialManager::instance().deleteCredential(id);
     CredentialManager::instance().deleteS3Secret(id);
@@ -286,8 +303,29 @@ std::vector<Bookmark> BookmarkManager::findByFolder(const QString& folderId) con
 std::vector<Bookmark> BookmarkManager::findByProtocol(Protocol protocol) const {
     std::vector<Bookmark> result;
     std::copy_if(bookmarks_.begin(), bookmarks_.end(), std::back_inserter(result),
-        [protocol](const Bookmark& b) { return b.protocol() == protocol; });
+        [protocol](const Bookmark& b) { return !b.isLocalFolder() && b.protocol() == protocol; });
     return result;
+}
+
+std::optional<Bookmark> BookmarkManager::findLocalFolder(const QString& path) const {
+    const QString target = Bookmark::normalizeLocalPath(path);
+    if (target.isEmpty()) {
+        return std::nullopt;
+    }
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+    auto it = std::find_if(bookmarks_.begin(), bookmarks_.end(),
+        [&target, cs](const Bookmark& b) {
+            return b.isLocalFolder() &&
+                   Bookmark::normalizeLocalPath(b.localPath()).compare(target, cs) == 0;
+        });
+    if (it != bookmarks_.end()) {
+        return *it;
+    }
+    return std::nullopt;
 }
 
 Result<void> BookmarkManager::addBookmark(const Bookmark& bookmark) {
@@ -299,7 +337,7 @@ Result<void> BookmarkManager::addBookmark(const Bookmark& bookmark) {
     if (stored.id().isNull()) {
         stored.setId(QUuid::createUuid());
     }
-    syncSecretsToKeyring(stored);
+    prepareSecretsForStorage(stored, false);
 
     bookmarks_.push_back(stored);
     dirty_ = true;
@@ -317,7 +355,7 @@ Result<void> BookmarkManager::updateBookmark(const Bookmark& bookmark) {
     }
 
     Bookmark stored = bookmark;
-    syncSecretsToKeyring(stored);
+    prepareSecretsForStorage(stored, !it->isLocalFolder());
 
     *it = stored;
     dirty_ = true;
@@ -475,7 +513,7 @@ Result<void> BookmarkManager::importFromJson(const QString& filePath) {
         if (!bookmark.folderId().isEmpty()) {
             bookmark.setFolderId(folderIdMap.value(bookmark.folderId()));
         }
-        syncSecretsToKeyring(bookmark);
+        prepareSecretsForStorage(bookmark, false);
         bookmarks_.push_back(bookmark);
         Q_EMIT bookmarkAdded(bookmark);
     }
@@ -635,6 +673,22 @@ QJsonObject BookmarkManager::bookmarkToJson(const Bookmark& bookmark) const {
     QJsonObject obj;
     obj[QStringLiteral("id")] = bookmark.id().toString();
     obj[QStringLiteral("name")] = bookmark.name();
+
+    if (bookmark.isLocalFolder()) {
+        // Local folders carry no server, credential, or S3 fields.
+        obj[QStringLiteral("kind")] = QStringLiteral("local");
+        obj[QStringLiteral("localPath")] = bookmark.localPath();
+        obj[QStringLiteral("folderId")] = bookmark.folderId();
+        obj[QStringLiteral("sortOrder")] = bookmark.sortOrder();
+        if (bookmark.lastUsed().isValid()) {
+            obj[QStringLiteral("lastUsed")] = bookmark.lastUsed().toString(Qt::ISODate);
+        }
+        if (bookmark.createdAt().isValid()) {
+            obj[QStringLiteral("createdAt")] = bookmark.createdAt().toString(Qt::ISODate);
+        }
+        return obj;
+    }
+
     obj[QStringLiteral("protocol")] = protocolToString(bookmark.protocol());
     obj[QStringLiteral("host")] = bookmark.host();
     obj[QStringLiteral("port")] = bookmark.port();
@@ -671,6 +725,23 @@ Bookmark BookmarkManager::bookmarkFromJson(const QJsonObject& json, bool* hadLeg
         bookmark.setId(parsedId);
     }
     bookmark.setName(json[QStringLiteral("name")].toString());
+
+    if (json[QStringLiteral("kind")].toString().compare(QLatin1String("local"), Qt::CaseInsensitive) == 0) {
+        // Local-folder bookmark: ignore any server or credential fields entirely.
+        bookmark.setKind(Bookmark::Kind::LocalFolder);
+        bookmark.setLocalPath(Bookmark::normalizeLocalPath(json[QStringLiteral("localPath")].toString()));
+        bookmark.setFolderId(json[QStringLiteral("folderId")].toString());
+        bookmark.setSortOrder(json[QStringLiteral("sortOrder")].toInt());
+        if (json.contains(QStringLiteral("lastUsed"))) {
+            bookmark.setLastUsed(QDateTime::fromString(
+                json[QStringLiteral("lastUsed")].toString(), Qt::ISODate));
+        }
+        if (json.contains(QStringLiteral("createdAt"))) {
+            bookmark.setCreatedAt(QDateTime::fromString(
+                json[QStringLiteral("createdAt")].toString(), Qt::ISODate));
+        }
+        return bookmark;
+    }
 
     const Protocol proto = protocolFromString(json[QStringLiteral("protocol")].toString());
     bookmark.setProtocol(proto);

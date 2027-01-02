@@ -96,6 +96,11 @@ Result<ConnectionId> ConnectionManager::connectBookmark(const Bookmark& bookmark
                                                          const QString& password,
                                                          const QString& preferredRemotePath,
                                                          int timeoutOverride) {
+    if (bookmark.isLocalFolder()) {
+        return Error(QStringLiteral("\"%1\" is a local folder bookmark and has no server to connect to")
+                     .arg(bookmark.displayName()));
+    }
+
     ConnectionParams params;
     params.protocol = bookmark.protocol();
     params.bookmarkId = bookmark.id();

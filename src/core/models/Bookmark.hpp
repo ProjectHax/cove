@@ -11,8 +11,26 @@ namespace cove {
 
 class Bookmark {
 public:
+    // A bookmark either points at a remote server (the default) or at a folder
+    // on this computer that opens in the local pane.
+    enum class Kind {
+        Remote,
+        LocalFolder
+    };
+
     Bookmark();
     explicit Bookmark(const QString& name, Protocol protocol, const QString& host);
+
+    // Creates a local-folder bookmark. An empty name falls back to the folder's
+    // own name when displayed.
+    [[nodiscard]] static Bookmark localFolder(const QString& path, const QString& name = {});
+
+    // Trims, expands a leading "~", and cleans a user-supplied local folder path.
+    [[nodiscard]] static QString normalizeLocalPath(const QString& path);
+
+    [[nodiscard]] Kind kind() const { return kind_; }
+    void setKind(Kind kind) { kind_ = kind; }
+    [[nodiscard]] bool isLocalFolder() const { return kind_ == Kind::LocalFolder; }
 
     [[nodiscard]] BookmarkId id() const { return id_; }
     void setId(const BookmarkId& id) { id_ = id; }
@@ -77,10 +95,14 @@ public:
     [[nodiscard]] QString connectionString() const;
     [[nodiscard]] QString displayName() const;
 
+    // Local path in native form with the home directory abbreviated to "~".
+    [[nodiscard]] QString localPathForDisplay() const;
+
     bool operator==(const Bookmark& other) const;
 
 private:
     BookmarkId id_;
+    Kind kind_ = Kind::Remote;
     QString name_;
     Protocol protocol_ = Protocol::SFTP;
     QString host_;

@@ -1,4 +1,5 @@
 #include <QTest>
+#include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "core/models/Bookmark.hpp"
@@ -16,6 +17,8 @@ private Q_SLOTS:
     void testDisplayName();
     void testEquality();
     void testFolder();
+    void testLocalFolderBookmark();
+    void testLocalPathNormalization();
 };
 
 void TestBookmark::testDefaultConstruction() {
@@ -110,6 +113,52 @@ void TestBookmark::testFolder() {
 
     folder.setExpanded(false);
     QVERIFY(!folder.isExpanded());
+}
+
+void TestBookmark::testLocalFolderBookmark() {
+    // Bookmarks are remote unless explicitly created as local folders
+    Bookmark remote("Server", Protocol::SFTP, "example.com");
+    QCOMPARE(remote.kind(), Bookmark::Kind::Remote);
+    QVERIFY(!remote.isLocalFolder());
+
+    const Bookmark local = Bookmark::localFolder(QStringLiteral("/srv/projects/website/"));
+    QVERIFY(local.isLocalFolder());
+    QVERIFY(!local.id().isNull());
+    QCOMPARE(local.localPath(), QStringLiteral("/srv/projects/website"));
+    QVERIFY(local.host().isEmpty());
+
+    // Unnamed local bookmarks read as the folder name, never as a server URL
+    QCOMPARE(local.displayName(), QStringLiteral("website"));
+    QCOMPARE(local.connectionString(), QDir::toNativeSeparators(QStringLiteral("/srv/projects/website")));
+    QVERIFY(!local.connectionString().contains(QStringLiteral("://")));
+
+    // An explicit name wins
+    const Bookmark named = Bookmark::localFolder(QStringLiteral("/srv/projects/website"),
+                                                 QStringLiteral("  Client Site  "));
+    QCOMPARE(named.name(), QStringLiteral("Client Site"));
+    QCOMPARE(named.displayName(), QStringLiteral("Client Site"));
+
+    // The filesystem root has no folder name, so it falls back to the path
+    const Bookmark root = Bookmark::localFolder(QStringLiteral("/"));
+    QCOMPARE(root.displayName(), QDir::toNativeSeparators(QStringLiteral("/")));
+
+    // Home-relative display form
+    const Bookmark inHome = Bookmark::localFolder(QDir::homePath() + QStringLiteral("/Documents/Invoices"));
+    QCOMPARE(inHome.localPathForDisplay(), QDir::toNativeSeparators(QStringLiteral("~/Documents/Invoices")));
+    QCOMPARE(Bookmark::localFolder(QDir::homePath()).localPathForDisplay(), QStringLiteral("~"));
+    QCOMPARE(local.localPathForDisplay(), QDir::toNativeSeparators(QStringLiteral("/srv/projects/website")));
+}
+
+void TestBookmark::testLocalPathNormalization() {
+    QCOMPARE(Bookmark::normalizeLocalPath(QString()), QString());
+    QCOMPARE(Bookmark::normalizeLocalPath(QStringLiteral("   ")), QString());
+    QCOMPARE(Bookmark::normalizeLocalPath(QStringLiteral("  /var/www/  ")), QStringLiteral("/var/www"));
+    QCOMPARE(Bookmark::normalizeLocalPath(QStringLiteral("/var/log/../www//html")), QStringLiteral("/var/www/html"));
+    QCOMPARE(Bookmark::normalizeLocalPath(QStringLiteral("~")), QDir::cleanPath(QDir::homePath()));
+    QCOMPARE(Bookmark::normalizeLocalPath(QStringLiteral("~/Downloads")),
+             QDir::cleanPath(QDir::homePath() + QStringLiteral("/Downloads")));
+    // "~" only expands as a leading path component
+    QCOMPARE(Bookmark::normalizeLocalPath(QStringLiteral("/data/~backup")), QStringLiteral("/data/~backup"));
 }
 
 QTEST_MAIN(TestBookmark)

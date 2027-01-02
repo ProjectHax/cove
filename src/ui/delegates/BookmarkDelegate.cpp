@@ -70,25 +70,27 @@ void BookmarkDelegate::drawBookmarkItem(QPainter* painter, const QStyleOptionVie
     }
 
     const Bookmark bookmark = bookmarkData.value<Bookmark>();
+    const bool isLocal = bookmark.isLocalFolder();
     const QString endpointKey = QStringLiteral("%1|%2|%3")
         .arg(static_cast<int>(bookmark.protocol()))
         .arg(bookmark.host().toLower())
         .arg(bookmark.port());
-    const bool connected = activeEndpoints_.contains(endpointKey);
+    const bool connected = !isLocal && activeEndpoints_.contains(endpointKey);
 
     // Leading icon or live green status dot
     const QRect iconRect(pillRect.left() + kPadX,
                          pillRect.top() + (pillRect.height() - kIconSize) / 2,
                          kIconSize, kIconSize);
-    icons::themed(QStringLiteral("server"), !connected).paint(painter, iconRect, Qt::AlignCenter);
+    icons::themed(isLocal ? QStringLiteral("folder-outline") : QStringLiteral("server"), !connected)
+        .paint(painter, iconRect, Qt::AlignCenter);
     if (connected) {
         painter->setPen(QPen(t.window, 1.5));
         painter->setBrush(t.success);
         painter->drawEllipse(QRectF(iconRect.right() - 5, iconRect.bottom() - 5, 7, 7));
     }
 
-    // Right-aligned compact protocol badge
-    const QString protoText = protocolToString(bookmark.protocol()).toUpper();
+    // Right-aligned compact protocol badge (neutral "LOCAL" for folders on this computer)
+    const QString protoText = isLocal ? tr("LOCAL") : protocolToString(bookmark.protocol()).toUpper();
     QFont badgeFont = opt.font;
     badgeFont.setWeight(QFont::Bold);
     if (opt.font.pointSizeF() > 0.0)
@@ -102,7 +104,8 @@ void BookmarkDelegate::drawBookmarkItem(QPainter* painter, const QStyleOptionVie
                           pillRect.top() + 7,
                           badgeW, badgeH);
 
-    const QColor protoColor = ThemeManager::protocolColor(bookmark.protocol(), t.dark);
+    const QColor protoColor = isLocal ? t.textDim
+                                      : ThemeManager::protocolColor(bookmark.protocol(), t.dark);
     QColor badgeBg = protoColor;
     badgeBg.setAlpha(t.dark ? 44 : 26);
     painter->setPen(Qt::NoPen);
@@ -121,13 +124,14 @@ void BookmarkDelegate::drawBookmarkItem(QPainter* painter, const QStyleOptionVie
     const QRect nameRect(textLeft, pillRect.top() + 5,
                          std::max(10, badgeRect.left() - textLeft - 6),
                          nameFm.height());
-    const QString name = bookmark.name().isEmpty() ? bookmark.host() : bookmark.name();
+    const QString name = isLocal ? bookmark.displayName()
+                                 : (bookmark.name().isEmpty() ? bookmark.host() : bookmark.name());
     painter->setFont(nameFont);
     painter->setPen(t.text);
     painter->drawText(nameRect, Qt::AlignVCenter | Qt::AlignLeft,
                       nameFm.elidedText(name, Qt::ElideRight, nameRect.width()));
 
-    // Line 2: user@host (dimmed)
+    // Line 2: user@host, or the folder path for local bookmarks (dimmed)
     QFont detailFont = opt.font;
     if (opt.font.pointSizeF() > 0.0)
         detailFont.setPointSizeF(std::max(8.0, opt.font.pointSizeF() - 1.0));
@@ -136,7 +140,9 @@ void BookmarkDelegate::drawBookmarkItem(QPainter* painter, const QStyleOptionVie
     const QFontMetrics detailFm(detailFont);
 
     QString detail = bookmark.host();
-    if (detail.isEmpty() && bookmark.protocol() == Protocol::S3) {
+    if (isLocal) {
+        detail = bookmark.localPathForDisplay();
+    } else if (detail.isEmpty() && bookmark.protocol() == Protocol::S3) {
         detail = bookmark.s3Bucket().isEmpty() ? QStringLiteral("All S3 Buckets") : bookmark.s3Bucket();
     } else {
         if (!bookmark.username().isEmpty())
@@ -151,7 +157,8 @@ void BookmarkDelegate::drawBookmarkItem(QPainter* painter, const QStyleOptionVie
     painter->setFont(detailFont);
     painter->setPen(t.textDim);
     painter->drawText(detailRect, Qt::AlignVCenter | Qt::AlignLeft,
-                      detailFm.elidedText(detail, Qt::ElideRight, detailRect.width()));
+                      detailFm.elidedText(detail, isLocal ? Qt::ElideMiddle : Qt::ElideRight,
+                                          detailRect.width()));
 
     painter->restore();
 }

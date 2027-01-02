@@ -30,6 +30,9 @@ namespace {
 
 constexpr int kControlColumnWidth = 396;
 
+// Button-group id of the "Local Folder" rail entry (protocol entries use their enum value).
+constexpr int kLocalFolderNavId = 1000;
+
 struct ProtocolMeta {
     Protocol protocol;
     const char* navLabel;
@@ -190,6 +193,20 @@ void BookmarkDialog::setupUi() {
         protocolGroup_->addButton(btn, static_cast<int>(meta.protocol));
         navLayout->addWidget(btn);
     }
+
+    auto* localHeading = new QLabel(tr("THIS COMPUTER"), navRail);
+    localHeading->setObjectName(QStringLiteral("sectionTitle"));
+    localHeading->setContentsMargins(10, 10, 0, 6);
+    navLayout->addWidget(localHeading);
+
+    auto* localBtn = new QPushButton(QStringLiteral("  ") + tr("Local Folder"), navRail);
+    localBtn->setObjectName(QStringLiteral("settingsNavBtn"));
+    localBtn->setIconSize(QSize(10, 10));
+    localBtn->setCheckable(true);
+    localBtn->setCursor(Qt::PointingHandCursor);
+    localBtn->setFocusPolicy(Qt::NoFocus);
+    protocolGroup_->addButton(localBtn, kLocalFolderNavId);
+    navLayout->addWidget(localBtn);
 
     navLayout->addStretch(1);
 
@@ -371,6 +388,36 @@ void BookmarkDialog::setupUi() {
 
     content->addWidget(serverCard_);
 
+    // --- Section 2B: Local folder (local-folder bookmarks) ---
+    localFolderSectionLabel_ = makeSectionLabel(tr("Folder"), container);
+    content->addWidget(localFolderSectionLabel_);
+
+    QVBoxLayout* localFolderCardLayout = nullptr;
+    localFolderCard_ = createCard(localFolderCardLayout, container);
+
+    auto* localFolderWidget = new QWidget(localFolderCard_);
+    localFolderWidget->setFixedWidth(kControlColumnWidth);
+    auto* localFolderLayout = new QHBoxLayout(localFolderWidget);
+    localFolderLayout->setContentsMargins(0, 0, 0, 0);
+    localFolderLayout->setSpacing(6);
+
+    localFolderEdit_ = new QLineEdit(localFolderWidget);
+    localFolderEdit_->setPlaceholderText(tr("Path to a folder on this computer"));
+    localFolderEdit_->setClearButtonEnabled(true);
+
+    browseLocalFolderButton_ = new QPushButton(tr("Browse…"), localFolderWidget);
+    browseLocalFolderButton_->setCursor(Qt::PointingHandCursor);
+
+    localFolderLayout->addWidget(localFolderEdit_, 1);
+    localFolderLayout->addWidget(browseLocalFolderButton_);
+
+    addRow(localFolderCardLayout,
+           tr("Location"),
+           tr("Opens in the local pane."),
+           localFolderWidget, localFolderCard_);
+
+    content->addWidget(localFolderCard_);
+
     // --- Section 3A: Authentication (non-S3) ---
     authSectionLabel_ = makeSectionLabel(tr("Authentication"), container);
     content->addWidget(authSectionLabel_);
@@ -500,6 +547,7 @@ void BookmarkDialog::setupUi() {
     // Initial state
     updateProtocolIcons();
     updateCardDividers(bookmarkCard_);
+    updateCardDividers(localFolderCard_);
     updateCardDividers(s3Card_);
     if (QAbstractButton* sftpBtn = protocolGroup_->button(static_cast<int>(Protocol::SFTP)))
         sftpBtn->setChecked(true);
@@ -519,6 +567,8 @@ void BookmarkDialog::setupConnections() {
             this, &BookmarkDialog::onBrowseKey);
     connect(browseLocalButton_, &QPushButton::clicked,
             this, &BookmarkDialog::onBrowseLocalPath);
+    connect(browseLocalFolderButton_, &QPushButton::clicked,
+            this, &BookmarkDialog::onBrowseLocalFolder);
     connect(saveCredentialCheck_, &QCheckBox::toggled, this, [this](bool checked) {
         if (currentProtocol_ == Protocol::S3)
             saveS3SecretPref_ = checked;
@@ -542,6 +592,8 @@ void BookmarkDialog::updateProtocolIcons() {
             btn->setIcon(icons::statusDot(ThemeManager::protocolColor(meta.protocol, dark), 8));
         }
     }
+    if (QAbstractButton* localBtn = protocolGroup_->button(kLocalFolderNavId))
+        localBtn->setIcon(icons::statusDot(ThemeManager::instance().tokens().textDim, 8));
 }
 
 void BookmarkDialog::updateCardDividers(QFrame* card) {
@@ -563,12 +615,44 @@ void BookmarkDialog::updateCardDividers(QFrame* card) {
 }
 
 void BookmarkDialog::onProtocolSelected(int protocolId) {
+    if (protocolId == kLocalFolderNavId) {
+        applyLocalFolderUi();
+        return;
+    }
     applyProtocolUi(static_cast<Protocol>(protocolId), !updatingFromBookmark_);
+}
+
+void BookmarkDialog::applyLocalFolderUi() {
+    errorBanner_->hide();
+    localFolderMode_ = true;
+
+    pageTitleLabel_->setText(tr("Local Folder"));
+    pageSubtitleLabel_->setText(
+        tr("Bookmark a folder on this computer and jump the local pane straight to it."));
+    securitySummaryLabel_->setText(tr("On this computer"));
+    nameEdit_->setPlaceholderText(tr("Optional display name"));
+
+    serverSectionLabel_->hide();
+    serverCard_->hide();
+    authSectionLabel_->hide();
+    authCard_->hide();
+    s3SectionLabel_->hide();
+    s3Card_->hide();
+    saveCredentialCheck_->hide();
+
+    localFolderSectionLabel_->show();
+    localFolderCard_->show();
 }
 
 void BookmarkDialog::applyProtocolUi(Protocol protocol, bool resetDefaults) {
     errorBanner_->hide();
     currentProtocol_ = protocol;
+    localFolderMode_ = false;
+
+    nameEdit_->setPlaceholderText(tr("Production Web Server"));
+    localFolderSectionLabel_->hide();
+    localFolderCard_->hide();
+    serverCard_->show();
 
     const ProtocolMeta& meta = metaFor(currentProtocol_);
     pageTitleLabel_->setText(tr(meta.pageTitle));
@@ -583,6 +667,7 @@ void BookmarkDialog::applyProtocolUi(Protocol protocol, bool resetDefaults) {
     const bool isSsh = (currentProtocol_ == Protocol::SFTP || currentProtocol_ == Protocol::SCP);
 
     serverSectionLabel_->setText(isS3 ? tr("STORAGE ENDPOINT") : tr("SERVER"));
+    serverSectionLabel_->show();
     s3ProviderRow_->setVisible(isS3);
     s3BucketRegionRow_->setVisible(isS3);
 
@@ -717,6 +802,15 @@ void BookmarkDialog::onBrowseLocalPath() {
         localPathEdit_->setText(dir);
 }
 
+void BookmarkDialog::onBrowseLocalFolder() {
+    const QString current = Bookmark::normalizeLocalPath(localFolderEdit_->text());
+    const QString startDir = (!current.isEmpty() && QDir(current).exists()) ? current : QDir::homePath();
+    const QString dir = QFileDialog::getExistingDirectory(
+        this, tr("Choose Folder to Bookmark"), startDir);
+    if (!dir.isEmpty())
+        localFolderEdit_->setText(QDir::toNativeSeparators(dir));
+}
+
 void BookmarkDialog::showValidationError(const QString& message) {
     errorBanner_->setText(message);
     errorBanner_->show();
@@ -724,6 +818,28 @@ void BookmarkDialog::showValidationError(const QString& message) {
 
 void BookmarkDialog::validate() {
     errorBanner_->hide();
+
+    if (localFolderMode_) {
+        const QString path = Bookmark::normalizeLocalPath(localFolderEdit_->text());
+        if (path.isEmpty()) {
+            showValidationError(tr("Please choose a folder to bookmark."));
+            localFolderEdit_->setFocus();
+            return;
+        }
+        if (!QDir::isAbsolutePath(path)) {
+            showValidationError(tr("Please enter the full path to the folder."));
+            localFolderEdit_->setFocus();
+            return;
+        }
+        if (!QDir(path).exists() && path != originalLocalFolder_) {
+            showValidationError(tr("The folder \"%1\" does not exist.")
+                                .arg(QDir::toNativeSeparators(path)));
+            localFolderEdit_->setFocus();
+            return;
+        }
+        accept();
+        return;
+    }
 
     if (currentProtocol_ != Protocol::S3 && hostEdit_->text().trimmed().isEmpty()) {
         showValidationError(tr("Please enter a server hostname or IP address."));
@@ -758,6 +874,14 @@ Bookmark BookmarkDialog::bookmark() const {
 
     bm.setName(nameEdit_->text().trimmed());
     bm.setFolderId(folderCombo_->currentData().toString());
+
+    if (localFolderMode_) {
+        // Local folders carry no server or credential fields.
+        bm.setKind(Bookmark::Kind::LocalFolder);
+        bm.setLocalPath(Bookmark::normalizeLocalPath(localFolderEdit_->text()));
+        return bm;
+    }
+
     bm.setProtocol(currentProtocol_);
     bm.setHost(hostEdit_->text().trimmed());
     bm.setPort(portSpin_->value());
@@ -789,6 +913,18 @@ void BookmarkDialog::setBookmark(const Bookmark& bm) {
     const int folderIdx = folderCombo_->findData(bm.folderId());
     if (folderIdx >= 0)
         folderCombo_->setCurrentIndex(folderIdx);
+
+    if (bm.isLocalFolder()) {
+        if (QAbstractButton* btn = protocolGroup_->button(kLocalFolderNavId))
+            btn->setChecked(true);
+        applyLocalFolderUi();
+        originalLocalFolder_ = Bookmark::normalizeLocalPath(bm.localPath());
+        localFolderEdit_->setText(QDir::toNativeSeparators(bm.localPath()));
+        localFolderEdit_->setCursorPosition(0);
+        setWindowTitle(tr("Edit Bookmark"));
+        updatingFromBookmark_ = false;
+        return;
+    }
 
     if (QAbstractButton* btn = protocolGroup_->button(static_cast<int>(bm.protocol())))
         btn->setChecked(true);

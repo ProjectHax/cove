@@ -1,4 +1,6 @@
+#include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMimeData>
@@ -17,8 +19,11 @@
 #include "transfer/TransferQueue.hpp"
 #include "ui/models/BookmarkModel.hpp"
 
+#include <algorithm>
+#include <iterator>
 #include <limits>
 #include <memory>
+#include <vector>
 
 using namespace cove;
 
@@ -312,6 +317,92 @@ private Q_SLOTS:
         QVERIFY(!jsonText.contains("super-secret-key"));
         QVERIFY(!jsonText.contains("\"password\""));
         QVERIFY(!jsonText.contains("\"s3SecretKey\""));
+    }
+
+    void testLocalFolderBookmarkStorageAndModel() {
+        BookmarkManager& mgr = BookmarkManager::instance();
+
+        const QString folderPath = tempEnv_.filePath(QStringLiteral("projects/site"));
+        QVERIFY(QDir().mkpath(folderPath));
+
+        const Bookmark local = Bookmark::localFolder(folderPath);
+        QVERIFY(mgr.addBookmark(local).isOk());
+
+        // Lookup ignores trailing separators and only matches local-folder bookmarks
+        auto found = mgr.findLocalFolder(folderPath + QStringLiteral("/"));
+        QVERIFY(found.has_value());
+        QCOMPARE(found->id(), local.id());
+        QVERIFY(found->isLocalFolder());
+        QVERIFY(!mgr.findLocalFolder(tempEnv_.filePath(QStringLiteral("projects"))).has_value());
+        QVERIFY(!mgr.findLocalFolder(QString()).has_value());
+
+        Bookmark remoteWithLocalStart(QStringLiteral("RemoteWithLocalStart"), Protocol::SFTP,
+                                      QStringLiteral("files.example.com"));
+        remoteWithLocalStart.setLocalPath(tempEnv_.filePath(QStringLiteral("projects")));
+        QVERIFY(mgr.addBookmark(remoteWithLocalStart).isOk());
+        QVERIFY(!mgr.findLocalFolder(tempEnv_.filePath(QStringLiteral("projects"))).has_value());
+
+        // Local folders are not servers
+        const auto sftpBookmarks = mgr.findByProtocol(Protocol::SFTP);
+        QVERIFY(std::none_of(sftpBookmarks.begin(), sftpBookmarks.end(),
+                             [](const Bookmark& b) { return b.isLocalFolder(); }));
+
+        // Exported JSON marks the kind and carries no server or credential fields
+        const QString exportPath = tempEnv_.filePath(QStringLiteral("export-local.json"));
+        QVERIFY(mgr.exportToJson(exportPath).isOk());
+        QFile exported(exportPath);
+        QVERIFY(exported.open(QIODevice::ReadOnly));
+        const QJsonArray exportedBookmarks =
+            QJsonDocument::fromJson(exported.readAll()).object()[QStringLiteral("bookmarks")].toArray();
+        exported.close();
+
+        QJsonObject localJson;
+        QJsonObject remoteJson;
+        for (const QJsonValue& v : exportedBookmarks) {
+            const QJsonObject obj = v.toObject();
+            if (obj[QStringLiteral("id")].toString() == local.id().toString())
+                localJson = obj;
+            else if (obj[QStringLiteral("id")].toString() == remoteWithLocalStart.id().toString())
+                remoteJson = obj;
+        }
+        QCOMPARE(localJson[QStringLiteral("kind")].toString(), QStringLiteral("local"));
+        QCOMPARE(localJson[QStringLiteral("localPath")].toString(), QDir::cleanPath(folderPath));
+        QVERIFY(!localJson.contains(QStringLiteral("host")));
+        QVERIFY(!localJson.contains(QStringLiteral("protocol")));
+        QVERIFY(!localJson.contains(QStringLiteral("username")));
+        // Remote bookmarks keep their existing on-disk shape
+        QVERIFY(!remoteJson.contains(QStringLiteral("kind")));
+        QCOMPARE(remoteJson[QStringLiteral("protocol")].toString(), QStringLiteral("sftp"));
+
+        // Importing the bundle brings local folders back as local folders (with fresh ids)
+        const size_t localBefore = static_cast<size_t>(std::count_if(
+            mgr.bookmarks().begin(), mgr.bookmarks().end(),
+            [](const Bookmark& b) { return b.isLocalFolder(); }));
+        QVERIFY(mgr.importFromJson(exportPath).isOk());
+        std::vector<Bookmark> locals;
+        std::copy_if(mgr.bookmarks().begin(), mgr.bookmarks().end(), std::back_inserter(locals),
+                     [](const Bookmark& b) { return b.isLocalFolder(); });
+        QCOMPARE(locals.size(), localBefore * 2);
+        for (const Bookmark& b : locals) {
+            QVERIFY(!b.localPath().isEmpty());
+            QVERIFY(b.host().isEmpty());
+        }
+
+        // Editing a local bookmark keeps its kind
+        Bookmark renamed = *mgr.findById(local.id());
+        renamed.setName(QStringLiteral("Client Site"));
+        QVERIFY(mgr.updateBookmark(renamed).isOk());
+        QVERIFY(mgr.findById(local.id())->isLocalFolder());
+        QCOMPARE(mgr.findById(local.id())->displayName(), QStringLiteral("Client Site"));
+
+        // The sidebar model lists it as a bookmark row (not a bookmark folder)
+        BookmarkModel model;
+        model.setBookmarksAndFolders({Bookmark::localFolder(folderPath)}, {});
+        QCOMPARE(model.rowCount(), 1);
+        const QModelIndex idx = model.index(0, 0);
+        QCOMPARE(idx.data(Qt::DisplayRole).toString(), QStringLiteral("site"));
+        QCOMPARE(idx.data(BookmarkModel::IsFolderRole).toBool(), false);
+        QVERIFY(idx.data(BookmarkModel::BookmarkRole).value<Bookmark>().isLocalFolder());
     }
 
     void testResultVoidAndMap() {

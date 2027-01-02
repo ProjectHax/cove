@@ -305,7 +305,8 @@ QVariant BookmarkModel::data(const QModelIndex& index, int role) const {
         } else if (role == Qt::EditRole) {
             return bookmark.name();
         } else if (role == Qt::DecorationRole) {
-            return QIcon(QStringLiteral(":/icons/server.svg"));
+            return QIcon(bookmark.isLocalFolder() ? QStringLiteral(":/icons/folder-outline.svg")
+                                                  : QStringLiteral(":/icons/server.svg"));
         } else if (role == BookmarkIdRole) {
             return bookmark.id();
         } else if (role == BookmarkRole) {

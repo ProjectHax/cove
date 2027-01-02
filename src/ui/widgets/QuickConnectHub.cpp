@@ -270,7 +270,11 @@ void QuickConnectHub::refreshBookmarks() {
         delete item;
     }
 
+    // The hub lists servers to connect to; local-folder bookmarks live in the sidebar only.
     std::vector<Bookmark> bookmarks = BookmarkManager::instance().bookmarks();
+    bookmarks.erase(std::remove_if(bookmarks.begin(), bookmarks.end(),
+                                   [](const Bookmark& b) { return b.isLocalFolder(); }),
+                    bookmarks.end());
     if (bookmarks.empty()) {
         auto* emptyCard = new QFrame(bookmarksContainer_);
         emptyCard->setObjectName(QStringLiteral("quickConnectCard"));

@@ -34,6 +34,7 @@ private Q_SLOTS:
     void onRegionEdited(const QString& region);
     void onBrowseKey();
     void onBrowseLocalPath();
+    void onBrowseLocalFolder();
     void validate();
 
 private:
@@ -42,6 +43,7 @@ private:
     void updateProtocolIcons();
     void updateCardDividers(QFrame* card);
     void applyProtocolUi(Protocol protocol, bool resetDefaults);
+    void applyLocalFolderUi();
     void showValidationError(const QString& message);
 
     // Left protocol navigation rail
@@ -74,6 +76,12 @@ private:
     QLineEdit* localPathEdit_ = nullptr;
     QPushButton* browseLocalButton_ = nullptr;
 
+    // Local folder card (local-folder bookmarks only)
+    QLabel* localFolderSectionLabel_ = nullptr;
+    QFrame* localFolderCard_ = nullptr;
+    QLineEdit* localFolderEdit_ = nullptr;
+    QPushButton* browseLocalFolderButton_ = nullptr;
+
     // Authentication card (non-S3)
     QLabel* authSectionLabel_ = nullptr;
     QFrame* authCard_ = nullptr;
@@ -102,7 +110,12 @@ private:
     bool saveS3SecretPref_ = true;
 
     Protocol currentProtocol_ = Protocol::SFTP;
+    bool localFolderMode_ = false;
     bool updatingFromBookmark_ = false;
+
+    // Path a local-folder bookmark had when loaded, so an unchanged location
+    // that is temporarily unavailable (unmounted drive) can still be saved.
+    QString originalLocalFolder_;
 
     BookmarkId bookmarkId_;
     QDateTime createdAt_;

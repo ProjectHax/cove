@@ -568,6 +568,12 @@ void FileBrowserPane::setupUi() {
     hl->addWidget(refreshBtn_);
     hl->addWidget(newFolderBtn_);
 
+    if (mode_ == Local) {
+        bookmarkBtn_ = makeIconButton(icons::themed(QStringLiteral("bookmark")),
+                                      tr("Bookmark this folder (Ctrl+Shift+D)"), header);
+        hl->addWidget(bookmarkBtn_);
+    }
+
     if (mode_ == Remote) {
         disconnectBtn_ = makeIconButton(icons::themed(QStringLiteral("disconnect"), true), tr("Disconnect session"), header);
         hl->addWidget(disconnectBtn_);
@@ -720,6 +726,11 @@ void FileBrowserPane::setupConnections() {
     if (disconnectBtn_) {
         connect(disconnectBtn_, &QToolButton::clicked, this, &FileBrowserPane::disconnectRequested);
     }
+    if (bookmarkBtn_) {
+        connect(bookmarkBtn_, &QToolButton::clicked, this, [this]() {
+            Q_EMIT bookmarkFolderRequested(currentPath());
+        });
+    }
 
     connect(breadcrumbBar_, &BreadcrumbBar::pathActivated, this, [this](const QString& path) {
         navigateTo(path);
@@ -810,6 +821,24 @@ void FileBrowserPane::setupConnections() {
                     QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
                 if (!destDir.isEmpty())
                     downloadCurrentDirectory(destDir);
+            });
+        }
+
+        if (mode_ == Local) {
+            // Bookmark the single selected folder, or else the folder being browsed.
+            QString bookmarkPath = currentPath();
+            QString bookmarkLabel = tr("Bookmark This Folder");
+            if (selected.size() == 1 && selected.first().isDirectory()) {
+                bookmarkPath = selected.first().path();
+                QString name = selected.first().name();
+                name.replace(QLatin1Char('&'), QLatin1String("&&"));
+                bookmarkLabel = tr("Bookmark \"%1\"").arg(name);
+            }
+            menu.addSeparator();
+            QAction* bookmarkAction = menu.addAction(icons::themed(QStringLiteral("bookmark")), bookmarkLabel);
+            bookmarkAction->setEnabled(!bookmarkPath.isEmpty());
+            connect(bookmarkAction, &QAction::triggered, this, [this, bookmarkPath]() {
+                Q_EMIT bookmarkFolderRequested(bookmarkPath);
             });
         }
 

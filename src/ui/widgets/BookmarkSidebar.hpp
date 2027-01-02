@@ -5,6 +5,7 @@
 
 #include <QModelIndex>
 #include <QWidget>
+#include <optional>
 #include <vector>
 
 class QLineEdit;
@@ -27,6 +28,9 @@ public:
     [[nodiscard]] std::optional<Bookmark> bookmarkAt(const QModelIndex& index) const;
 
     void setActiveConnections(const std::vector<Connection>& connections);
+
+    // Selects and scrolls to the given bookmark, if it is currently listed.
+    void selectBookmark(const BookmarkId& id);
 
 Q_SIGNALS:
     void bookmarkActivated(const QModelIndex& index);

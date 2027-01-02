@@ -80,6 +80,12 @@ protected:
         if (!v.isValid())
             return false;
         const Bookmark bm = v.value<Bookmark>();
+        if (bm.isLocalFolder()) {
+            return bm.displayName().contains(query_, Qt::CaseInsensitive) ||
+                   bm.localPathForDisplay().contains(query_, Qt::CaseInsensitive) ||
+                   bm.localPath().contains(query_, Qt::CaseInsensitive) ||
+                   QStringLiteral("local").contains(query_, Qt::CaseInsensitive);
+        }
         return bm.name().contains(query_, Qt::CaseInsensitive) ||
                bm.host().contains(query_, Qt::CaseInsensitive) ||
                bm.username().contains(query_, Qt::CaseInsensitive) ||
@@ -230,6 +236,20 @@ void BookmarkSidebar::refreshModel() {
     treeView_->viewport()->update();
 }
 
+void BookmarkSidebar::selectBookmark(const BookmarkId& id) {
+    if (id.isNull())
+        return;
+
+    const QModelIndexList matches = proxy_->match(
+        proxy_->index(0, 0), BookmarkModel::BookmarkIdRole, QVariant::fromValue(id), 1,
+        Qt::MatchExactly | Qt::MatchRecursive);
+    if (matches.isEmpty())
+        return;
+
+    treeView_->setCurrentIndex(matches.first());
+    treeView_->scrollTo(matches.first());
+}
+
 QModelIndex BookmarkSidebar::currentIndex() const {
     return proxy_->mapToSource(treeView_->currentIndex());
 }
@@ -259,9 +279,15 @@ void BookmarkSidebar::onContextMenu(const QPoint& pos) {
     if (srcIdx.isValid()) {
         const bool isFolder = srcIdx.data(BookmarkModel::IsFolderRole).toBool();
         if (!isFolder) {
-            menu.addAction(icons::themed(QStringLiteral("connect")), tr("Connect"), this, [this, srcIdx]() {
-                Q_EMIT bookmarkActivated(srcIdx);
-            });
+            const auto bookmark = model_->bookmarkAt(srcIdx);
+            if (bookmark && bookmark->isLocalFolder()) {
+                menu.addAction(icons::themed(QStringLiteral("folder-outline")), tr("Open in Local Pane"),
+                               this, [this, srcIdx]() { Q_EMIT bookmarkActivated(srcIdx); });
+            } else {
+                menu.addAction(icons::themed(QStringLiteral("connect")), tr("Connect"), this, [this, srcIdx]() {
+                    Q_EMIT bookmarkActivated(srcIdx);
+                });
+            }
             menu.addSeparator();
         }
         menu.addAction(tr("Rename"), this, [this, proxyIdx]() { onRename(proxyIdx); });

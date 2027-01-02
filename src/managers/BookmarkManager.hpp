@@ -29,6 +29,8 @@ public:
     [[nodiscard]] std::optional<Bookmark> findByName(const QString& name) const;
     [[nodiscard]] std::vector<Bookmark> findByFolder(const QString& folderId) const;
     [[nodiscard]] std::vector<Bookmark> findByProtocol(Protocol protocol) const;
+    // Finds the local-folder bookmark pointing at the given folder, if any.
+    [[nodiscard]] std::optional<Bookmark> findLocalFolder(const QString& path) const;
 
     Result<void> addBookmark(const Bookmark& bookmark);
     Result<void> updateBookmark(const Bookmark& bookmark);
@@ -64,6 +66,7 @@ private:
     ~BookmarkManager() override;
 
     void syncSecretsToKeyring(Bookmark& bookmark);
+    void prepareSecretsForStorage(Bookmark& bookmark, bool mayHaveStoredSecrets);
     void deleteSecretsFromKeyring(const BookmarkId& id);
 
     QJsonObject bookmarkToJson(const Bookmark& bookmark) const;

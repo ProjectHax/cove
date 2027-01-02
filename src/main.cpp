@@ -10,6 +10,7 @@
 
 #include <QCommandLineParser>
 #include <QDebug>
+#include <QDir>
 #include <QGuiApplication>
 #include <QMenu>
 #include <QPointer>
@@ -58,7 +59,7 @@ int main(int argc, char* argv[]) {
 
     QCommandLineOption bookmarkOption(
         QStringList() << QStringLiteral("b") << QStringLiteral("bookmark"),
-        QStringLiteral("Connect to bookmark <name> on startup"),
+        QStringLiteral("Open bookmark <name> (server or local folder) on startup"),
         QStringLiteral("name"));
     parser.addOption(bookmarkOption);
 
@@ -224,6 +225,9 @@ int main(int argc, char* argv[]) {
                     bm.setPort(443);
                     bm.setS3Region(QStringLiteral("us-east-1"));
                     dlg->setBookmark(bm);
+                    dlg->setWindowTitle(QStringLiteral("New Bookmark"));
+                } else if (grabTarget == QLatin1String("bookmark:local")) {
+                    dlg->setBookmark(cove::Bookmark::localFolder(QDir::homePath(), QStringLiteral("Home")));
                     dlg->setWindowTitle(QStringLiteral("New Bookmark"));
                 }
                 dlg->show();

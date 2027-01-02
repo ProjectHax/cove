@@ -12,6 +12,7 @@ class QAction;
 class QActionGroup;
 class QMenu;
 class QSplitter;
+class QTimer;
 class QToolBar;
 class QToolButton;
 
@@ -61,6 +62,7 @@ private Q_SLOTS:
 
     void onBookmarkActivated(const QModelIndex& index);
     void onBookmarkConnect(const Bookmark& bookmark);
+    void onBookmarkLocalFolder(const QString& path);
     void onToggleSidebar(bool visible);
     void onToggleLocalPane(bool visible);
     void onToggleTransferDrawer(bool expanded);
@@ -77,6 +79,11 @@ private:
     QToolButton* createAppMenuButton(QWidget* parent);
     bool connectInternal(const ConnectionParams& params, const QString& preferredRemotePath = {});
     void saveSessionState();
+    void scheduleSessionSave();
+    void openLocalFolderBookmark(const Bookmark& bookmark);
+    // Asks for the password of a bookmark that does not store one. Returns
+    // false if the user cancelled.
+    bool promptForBookmarkPassword(const Bookmark& bookmark, QString& password);
 
     std::optional<TitleBarMode> titleBarOverride_;
     WindowChrome* chrome_ = nullptr;
@@ -99,6 +106,7 @@ private:
     QAction* toggleTransfersAct_ = nullptr;
     QAction* refreshAct_ = nullptr;
     QAction* newBookmarkAct_ = nullptr;
+    QAction* bookmarkLocalFolderAct_ = nullptr;
     QAction* showHiddenAct_ = nullptr;
     QAction* settingsAct_ = nullptr;
     QAction* aboutAct_ = nullptr;
@@ -116,6 +124,12 @@ private:
 
     int savedSidebarWidth_ = 235;
     int savedDrawerHeight_ = 200;
+
+    // Session (last folders + open tabs) is written shortly after every change
+    // so it survives a crash or kill, not only a clean window close.
+    QTimer* sessionSaveTimer_ = nullptr;
+    bool restoringSession_ = false;
+    bool sessionFinalized_ = false;
 };
 
 } // namespace cove
